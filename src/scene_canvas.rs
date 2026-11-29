@@ -20,7 +20,9 @@ impl SceneCanvas {
     /// `node_json`: the render node (`{ "type": "physics-canvas", … }`).
     #[wasm_bindgen(js_name = setScene)]
     pub fn set_scene(&mut self, node_json: &str) -> Result<(), JsError> {
-        self.inner.set_scene_text(node_json).map_err(|e| JsError::new(&e))
+        self.inner
+            .set_scene_text(node_json)
+            .map_err(|e| JsError::new(&e))
     }
 
     pub fn resize(
@@ -62,9 +64,9 @@ impl SceneCanvas {
     }
 
     /// The wheel at a point in CSS pixels with its pixel deltas; true when the canvas declares `wheelEvent`
-    /// (the page must not take the wheel).
-    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
-        self.inner.wheel(x, y, dx, dy)
+    /// (the page must not take the wheel). `zoom` is a trackpad pinch or the wheel with Ctrl or Command held.
+    pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, zoom: bool) -> bool {
+        self.inner.wheel(x, y, dx, dy, zoom)
     }
 
     /// Whether the scene took the zoom; the page scrolls when it did not.
