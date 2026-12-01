@@ -393,6 +393,12 @@ impl Kernel {
         self.api.session_theme()
     }
 
+    /// The locale bound to this client's session (`locale/set`, mirrored from the server's frames), or `undefined`.
+    #[wasm_bindgen(js_name = sessionLocale)]
+    pub fn session_locale(&self) -> Option<String> {
+        self.api.session_locale()
+    }
+
     /// The config the kernel binds as `@config` for a registered trait, as JSON text.
     #[wasm_bindgen(js_name = traitConfig)]
     pub fn trait_config(&self, trait_name: &str) -> Result<String, JsError> {
