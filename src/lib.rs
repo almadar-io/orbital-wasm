@@ -285,6 +285,16 @@ impl Kernel {
         self.api.frames_since(since as u64).map_err(js)
     }
 
+    #[wasm_bindgen(js_name = framesSinceLeg)]
+    pub fn frames_since_leg(&self, since: f64) -> Result<String, JsError> {
+        self.api.frames_since_leg(since as u64).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = framesResync)]
+    pub fn frames_resync(&self) -> Result<Option<String>, JsError> {
+        self.api.frames_resync().map_err(js)
+    }
+
     #[wasm_bindgen(js_name = statefulLeg)]
     pub fn stateful_leg(&self, leg_json: &str) -> Result<String, JsError> {
         self.api.stateful_leg(leg_json).map_err(js)

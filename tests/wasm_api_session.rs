@@ -1169,7 +1169,7 @@ fn fx_projector_api_matches_canvas() {
 fn viewer_program() -> String {
     let mut schema = read_json(&embed_dir().join("resolved/entity-rerender.json"));
     let orbital = &mut schema["orbitals"][0];
-    orbital["entity"]["fields"].as_array_mut().unwrap().push(json!({ "name": "program", "type": "object", "nullable": true }));
+    orbital["entity"]["fields"].as_array_mut().unwrap().push(json!({ "name": "program", "type": "object", "nullable": true, "properties": { "name": { "type": "string" }, "traits": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" } } } } } }));
     orbital["traits"].as_array_mut().unwrap().push(json!({
         "dispatch": "client",
         "effectRow": [{ "kind": "render-ui", "resource": "main" }, { "kind": "set", "resource": "@entity.program" }],
@@ -1245,17 +1245,46 @@ fn held_leaf(answer: &Value) -> Value {
     root["program"].clone()
 }
 
+/// Whether `answer`'s Viewer render names the held program by reference and restates none of it: the program leaf is
+/// `{ "$held": crm }`, or the whole render repeats one the host was handed (`{ "$held": n }` with no value; the kernel
+/// shares an unchanged render with the slot's last one, EXEC-RENDER-9) that held it.
+fn names_held_program(answer: &Value, crm: u64, handed: &std::collections::HashSet<u64>) -> bool {
+    let effects = answer["response"]["clientEffectsByTrait"].as_array().expect("client effects");
+    let render = effects.iter().find(|e| e["traitName"] == "Viewer" && e["effect"][0] == "render-ui").expect("Viewer render");
+    let root = &render["effect"][2];
+    match (root.get("$held").and_then(Value::as_u64), root.get("value")) {
+        (Some(id), None) => handed.contains(&id),
+        (Some(_), Some(value)) => value["program"] == json!({ "$held": crm }),
+        (None, _) => root["program"] == json!({ "$held": crm }),
+    }
+}
+
+/// Every held id `answer` hands with its value: what the host holds from it on.
+fn handed_ids(node: &Value, into: &mut std::collections::HashSet<u64>) {
+    if let (Some(id), Some(_)) = (node.get("$held").and_then(Value::as_u64), node.get("value")) {
+        into.insert(id);
+    }
+    match node {
+        Value::Array(items) => items.iter().for_each(|item| handed_ids(item, into)),
+        Value::Object(fields) => fields.values().for_each(|field| handed_ids(field, into)),
+        _ => {}
+    }
+}
+
 #[test]
 fn a_render_repeats_a_held_program_by_reference_and_releases_it_when_the_row_lets_go() {
     let kernel = KernelApi::new(&viewer_program(), "c").unwrap();
     let program = json!({ "name": "crm", "traits": [{ "name": "Deals" }, { "name": "Contacts" }] });
     let mut host = HeldHost::default();
+    let mut handed = std::collections::HashSet::new();
     let text = kernel.dispatch("Viewer", None, "LOAD", Some(&json!({ "program": program }).to_string())).unwrap();
     let crm = held_id(&held_leaf(&parsed(&text)));
+    handed_ids(&parsed(&text), &mut handed);
     assert_eq!(rendered_program(&host.read(&text)), program);
     for _ in 0..2 {
         let text = kernel.dispatch("Viewer", None, "SHOW", None).unwrap();
-        assert_eq!(held_leaf(&parsed(&text)), json!({ "$held": crm }));
+        assert!(names_held_program(&parsed(&text), crm, &handed), "the repeat restates the program: {text}");
+        handed_ids(&parsed(&text), &mut handed);
         assert_eq!(rendered_program(&host.read(&text)), program);
     }
     assert!(!parsed(&kernel.held_released()).as_array().unwrap().contains(&json!(crm)));

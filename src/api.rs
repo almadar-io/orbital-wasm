@@ -311,6 +311,16 @@ impl KernelApi {
         self.record(self.json(&self.embedded.frames_since(since)?))
     }
 
+    /// The `$FRAMES` request a resync posts: this client's frames of its session from version `since`.
+    pub fn frames_since_leg(&self, since: u64) -> Result<String, String> {
+        self.record(self.json(&self.embedded.frames_since_leg(since)))
+    }
+
+    /// The resync this client owes now (a `FramesResync` as JSON), or `None`: asked after each `end_flight`.
+    pub fn frames_resync(&self) -> Result<Option<String>, String> {
+        self.record(self.embedded.frames_resync().map(|resync| self.json(&resync)).transpose())
+    }
+
     pub fn restore(
         &self,
         trait_name: &str,
