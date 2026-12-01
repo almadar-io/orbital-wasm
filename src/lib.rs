@@ -393,6 +393,12 @@ impl Kernel {
         self.api.session_theme()
     }
 
+    /// Seed the locale the browser kept from the last visit, before the first paint (G-CROSS-941).
+    #[wasm_bindgen(js_name = seedLocale)]
+    pub fn seed_locale(&self, code: &str) -> bool {
+        self.api.seed_locale(code)
+    }
+
     /// The locale bound to this client's session (`locale/set`, mirrored from the server's frames), or `undefined`.
     #[wasm_bindgen(js_name = sessionLocale)]
     pub fn session_locale(&self) -> Option<String> {

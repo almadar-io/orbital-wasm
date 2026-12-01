@@ -413,6 +413,11 @@ impl KernelApi {
             .map(|key| key.to_string())
     }
 
+    /// Seed the locale the browser kept while this client holds none; `false` when it holds one or `code` is undeclared.
+    pub fn seed_locale(&self, code: &str) -> bool {
+        self.embedded.seed_cached_locale(code)
+    }
+
     pub fn session_locale(&self) -> Option<String> {
         self.embedded.kernel().session_locale().map(|code| code.to_string())
     }
