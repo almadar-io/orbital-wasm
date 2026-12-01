@@ -208,13 +208,11 @@ impl Kernel {
         &self,
         response_json: &str,
         already_delivered_json: Option<String>,
-        base_json: Option<String>,
     ) -> Result<String, JsError> {
         self.pumped(self.api
             .apply_server_response(
                 response_json,
                 already_delivered_json.as_deref(),
-                base_json.as_deref(),
             )
             .map_err(js))
     }
@@ -230,7 +228,6 @@ impl Kernel {
         flight: f64,
         response_json: &[u8],
         already_delivered_json: Option<String>,
-        base_json: Option<String>,
         blobs_json: Option<String>,
     ) -> Result<String, JsError> {
         self.pumped(self.api
@@ -238,7 +235,6 @@ impl Kernel {
                 flight as u64,
                 std::str::from_utf8(response_json).map_err(|e| format!("response_json: {e}")).map_err(js)?,
                 already_delivered_json.as_deref(),
-                base_json.as_deref(),
                 blobs_json.as_deref(),
             )
             .map_err(js))
@@ -302,19 +298,6 @@ impl Kernel {
     ) -> Result<String, JsError> {
         self.api
             .reseed_leg(seeds_json, entity_id.as_deref())
-            .map_err(js)
-    }
-
-    /// `undefined` when the leg carried no rows to fold against.
-    #[wasm_bindgen(js_name = foldBase)]
-    pub fn fold_base(
-        &self,
-        carried_json: Option<String>,
-        seeded_json: &str,
-        entity_id: Option<String>,
-    ) -> Result<Option<String>, JsError> {
-        self.api
-            .fold_base(carried_json.as_deref(), seeded_json, entity_id.as_deref())
             .map_err(js)
     }
 

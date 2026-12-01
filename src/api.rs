@@ -5,7 +5,7 @@
 use orbital_core::effects::MountSeed;
 use orbital_core::embed::wire::{FoldProgressWire, FoldedNextWire};
 use orbital_core::embed::{
-    parse_theme_mode, EmbeddedKernel, EmbeddedServer, FoldBase, FoldProgress,
+    parse_theme_mode, EmbeddedKernel, EmbeddedServer, FoldProgress,
 };
 use orbital_core::runtime::kernel::EntryError;
 use orbital_core::runtime::TraitSnapshot;
@@ -159,7 +159,6 @@ impl KernelApi {
         &self,
         response_json: &str,
         already_delivered_json: Option<&str>,
-        base_json: Option<&str>,
     ) -> Result<String, String> {
         self.record((|| {
             let response: EventResponse = self.read_held(response_json, "response_json")?;
@@ -170,15 +169,7 @@ impl KernelApi {
                 }
                 _ => HashSet::new(),
             };
-            let base: Option<FoldBase> = match base_json {
-                Some(s) if !s.is_empty() => Some(parse(s, "base_json")?),
-                _ => None,
-            };
-            self.json(&self.embedded.apply_server_response_since(
-                &response,
-                &already,
-                base.as_ref(),
-            )?)
+            self.json(&self.embedded.apply_server_response_since(&response, &already, None)?)
         })())
     }
 
@@ -194,7 +185,6 @@ impl KernelApi {
         flight: u64,
         response_json: &str,
         already_delivered_json: Option<&str>,
-        base_json: Option<&str>,
         blobs_json: Option<&str>,
     ) -> Result<String, String> {
         self.record((|| {
@@ -214,13 +204,9 @@ impl KernelApi {
                 }
                 _ => HashSet::new(),
             };
-            let base: Option<FoldBase> = match base_json {
-                Some(s) if !s.is_empty() => Some(parse(s, "base_json")?),
-                _ => None,
-            };
             let progress = match self
                 .embedded
-                .fold_in_order(flight, response, already, base)?
+                .fold_in_order(flight, response, already)?
             {
                 FoldProgress::Applied(fold) => FoldProgressWire::Applied { fold: *fold },
                 FoldProgress::Queued { ticket } => FoldProgressWire::Queued { ticket },
@@ -298,26 +284,6 @@ impl KernelApi {
         self.record((|| {
             let seeds: Vec<MountSeed> = parse(seeds_json, "seeds_json")?;
             self.json(&self.embedded.reseed_leg(&seeds, entity_id))
-        })())
-    }
-
-    /// The base a posted leg's answer is folded against; `None` when the leg carried no rows.
-    pub fn fold_base(
-        &self,
-        carried_json: Option<&str>,
-        seeded_json: &str,
-        entity_id: Option<&str>,
-    ) -> Result<Option<String>, String> {
-        self.record((|| {
-            let carried: Option<FoldBase> = match carried_json {
-                Some(s) if !s.is_empty() => Some(parse(s, "carried_json")?),
-                _ => None,
-            };
-            let seeded: Vec<String> = parse(seeded_json, "seeded_json")?;
-            self.embedded
-                .fold_base(carried.as_ref(), &seeded, entity_id)
-                .map(|base| self.json(&base))
-                .transpose()
         })())
     }
 

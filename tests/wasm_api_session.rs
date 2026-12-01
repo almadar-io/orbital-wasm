@@ -40,7 +40,6 @@ fn step(kernel: &KernelApi, step: &Value) -> Value {
         "apply" => reported(kernel.apply_server_response(
             &text("response"),
             Some(&text("alreadyDelivered")),
-            None,
         )),
         "restore" => reported(kernel.restore(s("trait"), entity, &text("snapshot"))),
         "tick" => reported(kernel.tick(s("trait"), s("tick"), entity)),
@@ -942,11 +941,11 @@ fn an_answer_ahead_of_an_older_flight_is_queued_and_folded_by_next_fold_once_tha
     let first = flight_of(&kernel, "INIT");
     let second = flight_of(&kernel, "INIT");
     assert!(first < second);
-    let queued = parsed(&kernel.fold_in_order(second, ANSWER, None, None, None).unwrap());
+    let queued = parsed(&kernel.fold_in_order(second, ANSWER, None, None).unwrap());
     assert_eq!(queued["status"], "queued");
     assert!(kernel.next_fold().unwrap().is_none());
     assert_eq!(
-        parsed(&kernel.fold_in_order(first, ANSWER, None, None, None).unwrap())["status"],
+        parsed(&kernel.fold_in_order(first, ANSWER, None, None).unwrap())["status"],
         "applied"
     );
     assert!(kernel.end_flight(first));
@@ -966,11 +965,11 @@ fn control_answers_in_dispatch_order_fold_at_once_and_an_unknown_flight_is_an_er
     let kernel = ordered_kernel();
     let first = flight_of(&kernel, "INIT");
     assert_eq!(
-        parsed(&kernel.fold_in_order(first, ANSWER, None, None, None).unwrap())["status"],
+        parsed(&kernel.fold_in_order(first, ANSWER, None, None).unwrap())["status"],
         "applied"
     );
     assert!(kernel
-        .fold_in_order(first + 100, ANSWER, None, None, None)
+        .fold_in_order(first + 100, ANSWER, None, None)
         .is_err());
     assert!(!kernel.end_flight(first + 100));
 }
@@ -1344,13 +1343,13 @@ fn guest_view_program(answer: &Value) -> Value {
 fn a_folded_blob_is_stored_and_rendered_by_its_marker_and_released_when_replaced() {
     let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
     let flight = kernel.open_flight();
-    let folded = parsed(&kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, None, Some("[5]")).unwrap());
+    let folded = parsed(&kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, Some("[5]")).unwrap());
     assert_eq!(folded["status"], "applied", "{folded}");
     assert_eq!(guest_view_program(&folded), json!({ "$blob": 5 }));
     kernel.end_flight(flight);
     assert_eq!(parsed(&kernel.blobs_released()), json!([]), "the stage's entity holds blob 5");
     let flight = kernel.open_flight();
-    let folded = parsed(&kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 6 })), None, None, Some("[6, 7]")).unwrap());
+    let folded = parsed(&kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 6 })), None, Some("[6, 7]")).unwrap());
     assert_eq!(guest_view_program(&folded), json!({ "$blob": 6 }));
     kernel.end_flight(flight);
     let released = parsed(&kernel.blobs_released());
@@ -1363,7 +1362,7 @@ fn a_folded_blob_is_stored_and_rendered_by_its_marker_and_released_when_replaced
 fn a_fold_naming_a_blob_never_handed_is_refused() {
     let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
     let flight = kernel.open_flight();
-    let refused = kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 9 })), None, None, Some("[5]")).unwrap_err();
+    let refused = kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 9 })), None, Some("[5]")).unwrap_err();
     assert!(refused.contains("never handed"), "{refused}");
 }
 
@@ -1372,7 +1371,7 @@ fn control_a_fold_with_no_blobs_handed_reads_the_program_inline() {
     let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
     let program = json!({ "name": "crm", "orbitals": [] });
     let flight = kernel.open_flight();
-    let folded = HeldHost::default().read(&kernel.fold_in_order(flight, &guest_client_answer(program.clone()), None, None, None).unwrap());
+    let folded = HeldHost::default().read(&kernel.fold_in_order(flight, &guest_client_answer(program.clone()), None, None).unwrap());
     assert_eq!(guest_view_program(&folded), program);
 }
 
@@ -1382,10 +1381,10 @@ fn control_a_fold_with_no_blobs_handed_reads_the_program_inline() {
 fn an_answer_echoing_a_blob_the_kernel_holds_keeps_it() {
     let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
     let flight = kernel.open_flight();
-    kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, None, Some("[5]")).unwrap();
+    kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, Some("[5]")).unwrap();
     kernel.end_flight(flight);
     let flight = kernel.open_flight();
-    let folded = parsed(&kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, None, None).unwrap());
+    let folded = parsed(&kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, None).unwrap());
     kernel.end_flight(flight);
     assert_eq!(guest_view_program(&folded), json!({ "$blob": 5 }));
     assert_eq!(parsed(&kernel.blobs_released()), json!([]), "the echoed blob is the one the kernel holds");
@@ -1395,12 +1394,12 @@ fn an_answer_echoing_a_blob_the_kernel_holds_keeps_it() {
 fn control_an_echo_of_a_blob_the_kernel_let_go_is_refused() {
     let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
     let flight = kernel.open_flight();
-    kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, None, Some("[5]")).unwrap();
+    kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, Some("[5]")).unwrap();
     kernel.end_flight(flight);
     let flight = kernel.open_flight();
-    kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 6 })), None, None, Some("[6]")).unwrap();
+    kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 6 })), None, Some("[6]")).unwrap();
     kernel.end_flight(flight);
     assert!(parsed(&kernel.blobs_released()).as_array().unwrap().contains(&json!(5)));
-    let refused = kernel.fold_in_order(kernel.open_flight(), &guest_client_answer(json!({ "$blob": 5 })), None, None, None).unwrap_err();
+    let refused = kernel.fold_in_order(kernel.open_flight(), &guest_client_answer(json!({ "$blob": 5 })), None, None).unwrap_err();
     assert!(refused.contains("never handed"), "{refused}");
 }
