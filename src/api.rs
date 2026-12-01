@@ -389,6 +389,10 @@ impl KernelApi {
             .map(|key| key.to_string())
     }
 
+    pub fn session_locale(&self) -> Option<String> {
+        self.embedded.kernel().session_locale().map(|code| code.to_string())
+    }
+
     pub fn trait_config(&self, trait_name: &str) -> Result<String, String> {
         self.record((|| self.json(&self.embedded.trait_config(trait_name)?))())
     }
