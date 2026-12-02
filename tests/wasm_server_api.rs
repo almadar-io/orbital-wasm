@@ -127,8 +127,8 @@ fn a_failed_call_is_the_error_and_the_last_error() {
     let err = api
         .start("Nowhere", &json!({ "event": "SAVE" }).to_string())
         .unwrap_err();
-    assert!(err.contains("Orbital not found"), "{err}");
-    assert_eq!(api.last_error(), err);
+    assert_eq!((err.code, err.status, err.message.as_str()), ("ORBITAL_NOT_FOUND", 404, "Orbital not found: Nowhere"), "{err}");
+    assert_eq!(api.last_error(), err.to_string());
     assert!(api.resume(7, "[]").is_err());
     assert!(ServerApi::new(r#"{"name":"Empty","orbitals":[]}"#).is_err());
 }

@@ -106,7 +106,7 @@ impl StoredServer {
         let next: Value =
             serde_json::from_str(&self.api.next()?).map_err(|e| format!("parse next: {e}"))?;
         let Value::Object(mut started) = next else {
-            return json(&next);
+            return Ok(json(&next)?);
         };
         if let Some(progress) = started.remove("progress") {
             let pumped = self.pump(json(&progress)?, Flight::Dispatch)?;
@@ -115,7 +115,7 @@ impl StoredServer {
                 serde_json::from_str(&pumped).map_err(|e| format!("parse progress: {e}"))?,
             );
         }
-        json(&started)
+        Ok(json(&started)?)
     }
 
     pub fn holds_process(&self, flight: u64) -> bool {
@@ -191,7 +191,7 @@ impl StoredServer {
             let mut answered = self.held_of(kind).remove(&flight).unwrap_or_default();
             if matches!(kind, Flight::Resolve) && requests.is_empty() {
                 self.held_of(kind).insert(flight, answered);
-                return json(&value);
+                return Ok(json(&value)?);
             }
             let mut host_owned = Vec::new();
             for pending in std::mem::take(requests) {
@@ -225,7 +225,7 @@ impl StoredServer {
             if !host_owned.is_empty() {
                 *requests = host_owned;
                 self.held_of(kind).insert(flight, answered);
-                return json(&value);
+                return Ok(json(&value)?);
             }
             let replies_json = json(&answered)?;
             progress = match kind {

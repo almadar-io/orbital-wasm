@@ -71,9 +71,9 @@ fn js(error: impl std::fmt::Display) -> JsError {
     JsError::new(&error.to_string())
 }
 
-/// A server refusal as a JS `Error` carrying the kernel's `code` and `status`.
+/// A server refusal as a JS `Error` in the kernel's one wording, carrying its `code` and `status`.
 fn refusal_js(refusal: orbital_core::embed::ServerRefusal) -> JsValue {
-    let error = js_sys::Error::new(&refusal.message);
+    let error = js_sys::Error::new(&refusal.to_string());
     let _ = js_sys::Reflect::set(&error, &JsValue::from_str("code"), &JsValue::from_str(refusal.code));
     let _ = js_sys::Reflect::set(&error, &JsValue::from_str("status"), &JsValue::from_f64(f64::from(refusal.status)));
     error.into()
@@ -818,11 +818,6 @@ impl Server {
     #[wasm_bindgen(js_name = liveKept)]
     pub fn live_kept(&self, client: &str) -> Result<f64, JsError> {
         self.api.live_kept(client).map(|kept| kept as f64).map_err(js)
-    }
-
-    #[wasm_bindgen(js_name = liveClose)]
-    pub fn live_close(&self, client: &str) -> Result<bool, JsError> {
-        self.api.live_close(client).map_err(js)
     }
 
     #[wasm_bindgen(js_name = resolveRows)]
