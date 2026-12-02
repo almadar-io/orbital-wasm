@@ -96,6 +96,12 @@ impl StoredServer {
         self.pump(progress, Flight::Dispatch)
     }
 
+    /// [`Self::start`] for a client's request (G-CROSS-959).
+    pub fn start_client(&self, orbital: &str, request_json: &str) -> Result<String, String> {
+        let progress = self.api.start_client(orbital, request_json)?;
+        self.pump(progress, Flight::Dispatch)
+    }
+
     pub fn resume(&self, flight: u64, replies_json: &str) -> Result<String, String> {
         self.go_on(flight, replies_json, Flight::Dispatch)
     }
@@ -258,6 +264,11 @@ impl ServerHandle {
 
     pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, String> {
         self.0.start(orbital, request_json)
+    }
+
+    /// [`Self::start`] for a client's request (G-CROSS-959).
+    pub fn start_client(&self, orbital: &str, request_json: &str) -> Result<String, String> {
+        self.0.start_client(orbital, request_json)
     }
 
     pub fn resume(&self, flight: u64, replies_json: &str) -> Result<String, String> {

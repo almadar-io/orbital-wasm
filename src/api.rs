@@ -720,6 +720,12 @@ impl ServerApi {
         self.record(self.embedded.start_json(orbital, request_json))
     }
 
+    /// Start a client's request (an events route) against `orbital`: only an event the client side can produce or a
+    /// declared external input is admitted (G-CROSS-959); a `ServerProgressWire` as JSON.
+    pub fn start_client(&self, orbital: &str, request_json: &str) -> Result<String, String> {
+        self.record(self.embedded.start_client_json(orbital, request_json))
+    }
+
     /// Answer the requests a flight is waiting on (`IoReplyWire[]` as JSON); a `ServerProgressWire` as JSON.
     pub fn resume(&self, flight: u64, replies_json: &str) -> Result<String, String> {
         self.record(self.embedded.resume_json(flight, replies_json))

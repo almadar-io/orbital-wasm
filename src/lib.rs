@@ -727,6 +727,12 @@ impl Server {
         self.api.start(orbital, request_json).map_err(js)
     }
 
+    /// A client's request (an events route): only an event the client side can produce or a declared input (G-CROSS-959).
+    #[wasm_bindgen(js_name = startClient)]
+    pub fn start_client(&self, orbital: &str, request_json: &str) -> Result<String, JsError> {
+        self.api.start_client(orbital, request_json).map_err(js)
+    }
+
     pub fn resume(&self, flight: f64, replies_json: &str) -> Result<String, JsError> {
         self.api
             .resume(flight_id(flight)?, replies_json)
