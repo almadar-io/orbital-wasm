@@ -403,6 +403,12 @@ impl Kernel {
         self.api.session_theme()
     }
 
+    /// Seed the locale the browser kept from the last visit, before the first paint (G-CROSS-941).
+    #[wasm_bindgen(js_name = seedLocale)]
+    pub fn seed_locale(&self, code: &str) -> bool {
+        self.api.seed_locale(code)
+    }
+
     /// The locale bound to this client's session (`locale/set`, mirrored from the server's frames), or `undefined`.
     #[wasm_bindgen(js_name = sessionLocale)]
     pub fn session_locale(&self) -> Option<String> {
@@ -736,10 +742,10 @@ impl Server {
         self.api.start(orbital, request_json).map_err(refusal_js)
     }
 
-    /// [`Self::start`] as a caller the request does not describe: `input` admits only a declared external input of its trait, `wire` is a browser's request.
+    /// [`Self::start`] as a caller the request does not describe: `input` admits only a declared external input of its trait, `wire` is a browser's request, `client` came through a client's door (G-CROSS-959).
     #[wasm_bindgen(js_name = startAs)]
-    pub fn start_as(&self, orbital: &str, request_json: &str, input: bool, wire: bool) -> Result<String, JsValue> {
-        self.api.start_as(orbital, request_json, input, wire).map_err(refusal_js)
+    pub fn start_as(&self, orbital: &str, request_json: &str, input: bool, wire: bool, client: bool) -> Result<String, JsValue> {
+        self.api.start_as(orbital, request_json, input, wire, client).map_err(refusal_js)
     }
 
     pub fn resume(&self, flight: f64, replies_json: &str) -> Result<String, JsValue> {

@@ -413,6 +413,11 @@ impl KernelApi {
             .map(|key| key.to_string())
     }
 
+    /// Seed the locale the browser kept while this client holds none; `false` when it holds one or `code` is undeclared.
+    pub fn seed_locale(&self, code: &str) -> bool {
+        self.embedded.seed_cached_locale(code)
+    }
+
     pub fn session_locale(&self) -> Option<String> {
         self.embedded.kernel().session_locale().map(|code| code.to_string())
     }
@@ -769,9 +774,9 @@ impl ServerApi {
         self.record(self.embedded.start_json(orbital, request_json))
     }
 
-    /// [`Self::start`] for a caller the request does not describe: `input` admits only a declared external input, `wire` is a browser's request.
-    pub fn start_as(&self, orbital: &str, request_json: &str, input: bool, wire: bool) -> Result<String, ServerRefusal> {
-        self.record(self.embedded.start_json_as(orbital, request_json, RequestCaller { wire, input }))
+    /// [`Self::start`] for a caller the request does not describe: `input` admits only a declared external input, `wire` is a browser's request, `client` came through a client's door (G-CROSS-959).
+    pub fn start_as(&self, orbital: &str, request_json: &str, input: bool, wire: bool, client: bool) -> Result<String, ServerRefusal> {
+        self.record(self.embedded.start_json_as(orbital, request_json, RequestCaller { wire, input, client }))
     }
 
     /// Answer the requests a flight is waiting on (`IoReplyWire[]` as JSON); a `ServerProgressWire` as JSON.
