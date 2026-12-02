@@ -71,6 +71,14 @@ fn js(error: impl std::fmt::Display) -> JsError {
     JsError::new(&error.to_string())
 }
 
+/// A server refusal as a JS `Error` carrying the kernel's `code` and `status`.
+fn refusal_js(refusal: orbital_core::embed::ServerRefusal) -> JsValue {
+    let error = js_sys::Error::new(&refusal.message);
+    let _ = js_sys::Reflect::set(&error, &JsValue::from_str("code"), &JsValue::from_str(refusal.code));
+    let _ = js_sys::Reflect::set(&error, &JsValue::from_str("status"), &JsValue::from_f64(f64::from(refusal.status)));
+    error.into()
+}
+
 #[wasm_bindgen]
 pub struct Kernel {
     api: std::rc::Rc<KernelApi>,
@@ -285,11 +293,6 @@ impl Kernel {
         self.api.frames_since(since as u64).map_err(js)
     }
 
-    #[wasm_bindgen(js_name = framesSinceLeg)]
-    pub fn frames_since_leg(&self, since: f64) -> Result<String, JsError> {
-        self.api.frames_since_leg(since as u64).map_err(js)
-    }
-
     #[wasm_bindgen(js_name = framesResync)]
     pub fn frames_resync(&self) -> Result<Option<String>, JsError> {
         self.api.frames_resync().map_err(js)
@@ -300,15 +303,29 @@ impl Kernel {
         self.api.stateful_leg(leg_json).map_err(js)
     }
 
-    #[wasm_bindgen(js_name = reseedLeg)]
-    pub fn reseed_leg(
-        &self,
-        seeds_json: &str,
-        entity_id: Option<String>,
-    ) -> Result<String, JsError> {
-        self.api
-            .reseed_leg(seeds_json, entity_id.as_deref())
-            .map_err(js)
+    #[wasm_bindgen(js_name = declareTopology)]
+    pub fn declare_topology(&self, register_answer_json: &str) -> Result<(), JsError> {
+        self.api.declare_topology(register_answer_json).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = planDispatch)]
+    pub fn plan_dispatch(&self, dispatch_wire_json: &str) -> Result<String, JsError> {
+        self.api.plan_dispatch(dispatch_wire_json).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = mountLegs)]
+    pub fn mount_legs(&self, legs_json: &str, stateful_legs_json: &str) -> Result<String, JsError> {
+        self.api.mount_legs(legs_json, stateful_legs_json).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = planReseed)]
+    pub fn plan_reseed(&self, session_held_json: &str) -> Result<String, JsError> {
+        self.api.plan_reseed(session_held_json).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = resyncLeg)]
+    pub fn resync_leg(&self, session: &str, since: f64) -> Result<String, JsError> {
+        self.api.resync_leg(session, since as u64).map_err(js)
     }
 
     #[wasm_bindgen(js_name = dispatchMount)]
@@ -608,6 +625,11 @@ async fn answer_held(
     IoAnswerWire::GpuHeld { ticket: api.embedded().hold_gpu_answer(outcome) }
 }
 
+struct BrowserWake(js_sys::Function);
+
+// SAFETY: a wasm kernel runs on one thread; the wake never leaves it.
+unsafe impl Send for BrowserWake {}
+
 fn flight_id(flight: f64) -> Result<u64, JsError> {
     if flight.is_finite()
         && flight >= 0.0
@@ -710,24 +732,30 @@ impl Server {
         self.api.tls_complete(key, outcome_json).map_err(js)
     }
 
-    pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, JsError> {
-        self.api.start(orbital, request_json).map_err(js)
+    pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, JsValue> {
+        self.api.start(orbital, request_json).map_err(refusal_js)
     }
 
-    pub fn resume(&self, flight: f64, replies_json: &str) -> Result<String, JsError> {
+    /// [`Self::start`] as a caller the request does not describe: `input` admits only a declared external input of its trait, `wire` is a browser's request.
+    #[wasm_bindgen(js_name = startAs)]
+    pub fn start_as(&self, orbital: &str, request_json: &str, input: bool, wire: bool) -> Result<String, JsValue> {
+        self.api.start_as(orbital, request_json, input, wire).map_err(refusal_js)
+    }
+
+    pub fn resume(&self, flight: f64, replies_json: &str) -> Result<String, JsValue> {
         self.api
             .resume(flight_id(flight)?, replies_json)
-            .map_err(js)
+            .map_err(refusal_js)
     }
 
     /// The oldest queued request, started now the lane is free (`NextWire` JSON), or `null`.
-    pub fn next(&self) -> Result<String, JsError> {
-        self.api.next().map_err(js)
+    pub fn next(&self) -> Result<String, JsValue> {
+        self.api.next().map_err(refusal_js)
     }
 
-    #[wasm_bindgen(js_name = holdsLane)]
-    pub fn holds_lane(&self, flight: f64) -> Result<bool, JsError> {
-        Ok(self.api.holds_lane(flight_id(flight)?))
+    #[wasm_bindgen(js_name = holdsProcess)]
+    pub fn holds_process(&self, flight: f64) -> Result<bool, JsError> {
+        Ok(self.api.holds_process(flight_id(flight)?))
     }
 
     /// A live stream of `client`'s session opened (EXEC-DIST-9); the id closes it.
@@ -757,22 +785,74 @@ impl Server {
         self.api.dispatch_stream().map_err(js)
     }
 
+    #[wasm_bindgen(js_name = liveItems)]
+    pub fn live_items(&self, response_json: &str, client_id: Option<String>) -> Result<String, JsError> {
+        self.api.live_items(response_json, client_id.as_deref()).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = liveItemsCompletion)]
+    pub fn live_items_completion(&self, ran_json: &str, response_json: &str, client_id: Option<String>) -> Result<String, JsError> {
+        self.api.live_items_completion(ran_json, response_json, client_id.as_deref()).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = liveFrame)]
+    pub fn live_frame(&self, item_json: &str) -> Result<String, JsError> {
+        self.api.live_frame(item_json).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = liveAdmit)]
+    pub fn live_admit(&self, client: &str, item_json: &str) -> Result<bool, JsError> {
+        self.api.live_admit(client, item_json).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = liveResume)]
+    pub fn live_resume(&self, client: &str, since: Option<String>) -> Result<f64, JsError> {
+        self.api.live_resume(client, since.as_deref()).map(|cursor| cursor as f64).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = liveNext)]
+    pub fn live_next(&self, client: &str, cursor: f64) -> Result<String, JsError> {
+        self.api.live_next(client, flight_id(cursor)?).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = liveKept)]
+    pub fn live_kept(&self, client: &str) -> Result<f64, JsError> {
+        self.api.live_kept(client).map(|kept| kept as f64).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = liveClose)]
+    pub fn live_close(&self, client: &str) -> Result<bool, JsError> {
+        self.api.live_close(client).map_err(js)
+    }
+
     #[wasm_bindgen(js_name = resolveRows)]
     pub fn resolve_rows(
         &self,
         ref_json: &str,
         client_id: Option<String>,
-    ) -> Result<String, JsError> {
+    ) -> Result<String, JsValue> {
         self.api
             .resolve_rows(ref_json, client_id.as_deref())
-            .map_err(js)
+            .map_err(refusal_js)
     }
 
     #[wasm_bindgen(js_name = resumeResolve)]
-    pub fn resume_resolve(&self, flight: f64, replies_json: &str) -> Result<String, JsError> {
+    pub fn resume_resolve(&self, flight: f64, replies_json: &str) -> Result<String, JsValue> {
         self.api
             .resume_resolve(flight_id(flight)?, replies_json)
-            .map_err(js)
+            .map_err(refusal_js)
+    }
+
+    /// `on_ready()` once resolve `flight`, which awaited no host request, has the reply it is parked on (the kernel's wake).
+    #[wasm_bindgen(js_name = resolveReady)]
+    pub fn resolve_ready(&self, flight: f64, on_ready: js_sys::Function) -> Result<bool, JsValue> {
+        let wake = BrowserWake(on_ready);
+        Ok(self.api.when_resolve_ready(
+            flight_id(flight)?,
+            Box::new(move || {
+                let _ = wake.0.call0(&JsValue::NULL);
+            }),
+        ))
     }
 
     pub fn abandon(&self, flight: f64) -> Result<bool, JsError> {
@@ -1169,6 +1249,12 @@ pub fn tab_url_matches(pattern: &str, url: &str) -> bool {
     api::tab_url_matches(pattern, url)
 }
 
+/// What a host's refused answer means to a client (`RefusalWire` JSON), from its HTTP `status` and `body`.
+#[wasm_bindgen(js_name = refusalOfAnswer)]
+pub fn refusal_of_answer(status: u16, body: &str) -> Result<String, JsError> {
+    api::refusal_of_answer(status, body).map_err(js)
+}
+
 /// One `ContractQuery` (as JSON) answered for a host with no registered program, as JSON.
 #[wasm_bindgen(js_name = contractQueryWithoutProgram)]
 pub fn contract_query_without_program(query_json: &str) -> Result<String, JsError> {
@@ -1243,6 +1329,27 @@ pub fn trace_effects(context_json: &str, effects_json: &str) -> Result<String, J
 }
 
 /// A listen route's `with` mapping applied to the source payload (the mapped payload as JSON).
+#[wasm_bindgen(js_name = bestPathMatch)]
+pub fn best_path_match(route: &str, patterns_json: &str) -> Result<Option<String>, JsError> {
+    api::best_path_match(route, patterns_json).map_err(js)
+}
+
+#[wasm_bindgen(js_name = routeParams)]
+pub fn route_params(pattern: &str, route: &str) -> Result<String, JsError> {
+    api::route_params(pattern, route).map_err(js)
+}
+
+/// The route event a client host's outcome fires: `{ trait, entityId?, event, payload }` as JSON, `undefined` when none.
+#[wasm_bindgen(js_name = hostAskRoute)]
+pub fn host_ask_route(completion_json: &str, outcome_json: &str) -> Result<Option<String>, JsError> {
+    api::host_ask_route(completion_json, outcome_json).map_err(js)
+}
+
+#[wasm_bindgen(js_name = localeOfPath)]
+pub fn locale_of_path(path: &str, locales_json: &str, viewer: Option<String>) -> Result<Option<String>, JsError> {
+    api::locale_of_path(path, locales_json, viewer).map_err(js)
+}
+
 #[wasm_bindgen(js_name = mapListenPayload)]
 pub fn map_listen_payload(mapping_json: &str, payload_json: &str) -> Result<String, JsError> {
     api::map_listen_payload(mapping_json, payload_json).map_err(js)

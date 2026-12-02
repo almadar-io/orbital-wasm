@@ -5,8 +5,9 @@
 use orbital_core::effects::MountSeed;
 use orbital_core::embed::wire::{FoldProgressWire, FoldedNextWire};
 use orbital_core::embed::{
-    parse_theme_mode, EmbeddedKernel, EmbeddedServer, FoldProgress,
+    parse_theme_mode, EmbeddedKernel, EmbeddedServer, FoldProgress, ServerRefusal,
 };
+use orbital_core::runtime::kernel::request::RequestCaller;
 use orbital_core::runtime::kernel::EntryError;
 use orbital_core::runtime::TraitSnapshot;
 use orbital_core::{EventResponse, OrbitalSchema, Value};
@@ -42,6 +43,8 @@ pub struct KernelApi {
     trace: std::sync::Arc<orbital_core::runtime::dispatch_trace::TraceFeed>,
     held: Mutex<orbital_core::held_values::HeldValues>,
     blobs: Mutex<orbital_core::blobs::Blobs>,
+    /// What the host declared in its `/register` answer; stateless until it has.
+    topology: Mutex<orbital_core::client::bridge::HostTopology>,
 }
 
 fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
@@ -71,7 +74,7 @@ impl KernelApi {
 
     /// The held-value ids the kernel has let go of since the last call, as a JSON array; the host drops them.
     pub fn held_released(&self) -> String {
-        let released = self.held.lock().map(|mut held| held.take_released()).unwrap_or_default();
+        let released = self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take_released();
         serde_json::Value::from(released).to_string()
     }
 
@@ -84,7 +87,7 @@ impl KernelApi {
 
     /// The blob ids (EXEC-DIST-16b) the kernel has let go of since the last call, as a JSON array; the host drops their bytes.
     pub fn blobs_released(&self) -> String {
-        let released = self.blobs.lock().map(|mut blobs| blobs.take_released()).unwrap_or_default();
+        let released = self.blobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take_released();
         serde_json::Value::from(released).to_string()
     }
 
@@ -100,6 +103,7 @@ impl KernelApi {
             trace,
             held: Mutex::new(orbital_core::held_values::HeldValues::new()),
             blobs: Mutex::new(orbital_core::blobs::Blobs::new()),
+            topology: Mutex::new(Default::default()),
         })
     }
 
@@ -279,12 +283,37 @@ impl KernelApi {
         })())
     }
 
-    /// The mount a reconnecting client posts to rebuild its session from the frames and states it holds (`MountSeed[]` in).
-    pub fn reseed_leg(&self, seeds_json: &str, entity_id: Option<&str>) -> Result<String, String> {
+    fn topology(&self) -> Result<orbital_core::client::bridge::HostTopology, String> {
+        self.topology.lock().map(|held| *held).map_err(|_| "topology lock poisoned".to_string())
+    }
+
+    /// Hold the topology the host's `/register` answer (JSON) declares: the one every plan below is made for.
+    pub fn declare_topology(&self, register_answer_json: &str) -> Result<(), String> {
         self.record((|| {
-            let seeds: Vec<MountSeed> = parse(seeds_json, "seeds_json")?;
-            self.json(&self.embedded.reseed_leg(&seeds, entity_id))
+            let declared = orbital_core::client::bridge::plans::declare_topology(register_answer_json)?;
+            *self.topology.lock().map_err(|_| "topology lock poisoned".to_string())? = declared;
+            Ok(())
         })())
+    }
+
+    /// What a dispatch wire (`DispatchWire` JSON) posts to the declared host: a `PlannedDispatch` as JSON.
+    pub fn plan_dispatch(&self, dispatch_wire_json: &str) -> Result<String, String> {
+        self.record(self.topology().and_then(|topology| self.json(&orbital_core::client::bridge::plans::plan_dispatch(topology, dispatch_wire_json)?)))
+    }
+
+    /// The mount legs the declared host is posted: a `MountWire`'s `legs` or `statefulLegs`, each a JSON array.
+    pub fn mount_legs(&self, legs_json: &str, stateful_legs_json: &str) -> Result<String, String> {
+        self.record(self.topology().and_then(|topology| self.json(&orbital_core::client::bridge::plans::mount_legs(topology, legs_json, stateful_legs_json)?)))
+    }
+
+    /// What to post when the host refuses a leg with `SESSION_ENDED`: a `ReseedPlan` as JSON from a `SessionHeld`.
+    pub fn plan_reseed(&self, session_held_json: &str) -> Result<String, String> {
+        self.record(orbital_core::client::bridge::plans::reseed(&self.embedded, session_held_json).and_then(|plan| self.json(&plan)))
+    }
+
+    /// The `$FRAMES` request for a host that numbered `session`'s frames past version `since`.
+    pub fn resync_leg(&self, session: &str, since: u64) -> Result<String, String> {
+        self.record(self.json(&orbital_core::client::bridge::plans::resync(&self.embedded, session, since)))
     }
 
     /// Dispatch a mount batch (`MountSeed[]` as JSON); a `MountWire` as JSON.
@@ -309,11 +338,6 @@ impl KernelApi {
     /// The delta a painter at version `since` of this kernel's frames needs: empty when current, else a snapshot.
     pub fn frames_since(&self, since: u64) -> Result<String, String> {
         self.record(self.json(&self.embedded.frames_since(since)?))
-    }
-
-    /// The `$FRAMES` request a resync posts: this client's frames of its session from version `since`.
-    pub fn frames_since_leg(&self, since: u64) -> Result<String, String> {
-        self.record(self.json(&self.embedded.frames_since_leg(since)))
     }
 
     /// The resync this client owes now (a `FramesResync` as JSON), or `None`: asked after each `end_flight`.
@@ -599,6 +623,20 @@ pub struct ServerApi {
     last_error: Mutex<String>,
 }
 
+/// The completion a host ran for a deferred call, as `liveItemsOfCompletion` takes it.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveRanWire {
+    #[serde(default)]
+    orbital: Option<String>,
+    trait_name: String,
+    event: String,
+    #[serde(default)]
+    payload: Option<Value>,
+    #[serde(default)]
+    entity_id: Option<String>,
+}
+
 impl ServerApi {
     pub fn new(resolved_schema_json: &str) -> Result<Self, ApiError> {
         Self::with_lazy_source(resolved_schema_json, None)
@@ -686,24 +724,69 @@ impl ServerApi {
         self.record(self.embedded.dispatch_stream_json())
     }
 
+    /// The live items `response_json` (an `EventResponse`) makes for the connection `client_id`, as `LiveBroadcastItem[]` JSON.
+    pub fn live_items(&self, response_json: &str, client_id: Option<&str>) -> Result<String, String> {
+        self.record(self.embedded.kernel().live_items_json(response_json, client_id))
+    }
+
+    /// [`Self::live_items`] for a deferred completion (`ran_json`: `{ orbital?, traitName, event, payload?, entityId }`).
+    pub fn live_items_completion(&self, ran_json: &str, response_json: &str, client_id: Option<&str>) -> Result<String, String> {
+        self.record((|| {
+            let ran: LiveRanWire = parse(ran_json, "ran_json")?;
+            let response: EventResponse = parse(response_json, "response_json")?;
+            let payload = ran.payload.unwrap_or(Value::Null);
+            let host = orbital_core::HostRan { orbital: ran.orbital, trait_name: &ran.trait_name, event: &ran.event, payload: &payload, entity_id: ran.entity_id.as_deref().unwrap_or(orbital_core::RUNTIME_SINGLETON) };
+            to_json(&self.embedded.kernel().live_items_of_completion(&host, response, client_id))
+        })())
+    }
+
+    /// The `program/live` frame of one item (`LiveBroadcastItem` JSON).
+    pub fn live_frame(&self, item_json: &str) -> Result<String, String> {
+        self.record(orbital_core::runtime::kernel::RuntimeKernel::live_frame_json(item_json))
+    }
+
+    /// The cursor of a stream `client` opens after the frame `since` names; the kernel makes the client's window with its session.
+    pub fn live_resume(&self, client: &str, since: Option<&str>) -> Result<u64, String> {
+        self.embedded.kernel().live_resume(client, since).ok_or_else(|| format!("{client}: not a session id"))
+    }
+
+    /// Number `item_json` as `client`'s next frame; false when `client` has no window open.
+    pub fn live_admit(&self, client: &str, item_json: &str) -> Result<bool, String> {
+        self.record(self.embedded.kernel().live_admit_json(client, item_json))
+    }
+
+    /// The first frame after `cursor` as `{ n, id, item }` JSON, or `null`.
+    pub fn live_next(&self, client: &str, cursor: u64) -> Result<String, String> {
+        self.record(self.embedded.kernel().live_next_json(client, cursor))
+    }
+
+    pub fn live_kept(&self, client: &str) -> Result<usize, String> {
+        Ok(self.embedded.kernel().live_kept(client))
+    }
+
     /// Start a request against `orbital`; a `ServerProgressWire` as JSON.
-    pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, String> {
+    pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, ServerRefusal> {
         self.record(self.embedded.start_json(orbital, request_json))
     }
 
+    /// [`Self::start`] for a caller the request does not describe: `input` admits only a declared external input, `wire` is a browser's request.
+    pub fn start_as(&self, orbital: &str, request_json: &str, input: bool, wire: bool) -> Result<String, ServerRefusal> {
+        self.record(self.embedded.start_json_as(orbital, request_json, RequestCaller { wire, input }))
+    }
+
     /// Answer the requests a flight is waiting on (`IoReplyWire[]` as JSON); a `ServerProgressWire` as JSON.
-    pub fn resume(&self, flight: u64, replies_json: &str) -> Result<String, String> {
+    pub fn resume(&self, flight: u64, replies_json: &str) -> Result<String, ServerRefusal> {
         self.record(self.embedded.resume_json(flight, replies_json))
     }
 
     /// The oldest queued request, started now the lane is free; a `NextWire` as JSON, or `null`.
-    pub fn next(&self) -> Result<String, String> {
+    pub fn next(&self) -> Result<String, ServerRefusal> {
         self.record(self.embedded.next_json())
     }
 
     /// Whether `flight` is a dispatch parked holding the lane.
-    pub fn holds_lane(&self, flight: u64) -> bool {
-        self.embedded.holds_lane(flight)
+    pub fn holds_process(&self, flight: u64) -> bool {
+        self.embedded.holds_process(flight)
     }
 
     /// A live stream of `client`'s session opened; the id closes it.
@@ -718,12 +801,17 @@ impl ServerApi {
 
     /// Resolve a row-set reference (`RowSetRef` as JSON) through the host-answered store, for the identity bound to the
     /// session `client_id` names; a `ResolveProgressWire` as JSON.
-    pub fn resolve_rows(&self, ref_json: &str, client_id: Option<&str>) -> Result<String, String> {
+    pub fn resolve_rows(&self, ref_json: &str, client_id: Option<&str>) -> Result<String, ServerRefusal> {
         self.record(self.embedded.resolve_rows_json(ref_json, client_id))
     }
 
+    /// Run `wake` once the resolve `flight`, which awaited no host request, has the reply it is parked on; `false` when none waits as `flight`.
+    pub fn when_resolve_ready(&self, flight: u64, wake: Box<dyn FnOnce() + Send>) -> bool {
+        self.embedded.when_resolve_ready(flight, wake)
+    }
+
     /// Answer the requests a resolve flight is waiting on (`IoReplyWire[]` as JSON); a `ResolveProgressWire` as JSON.
-    pub fn resume_resolve(&self, flight: u64, replies_json: &str) -> Result<String, String> {
+    pub fn resume_resolve(&self, flight: u64, replies_json: &str) -> Result<String, ServerRefusal> {
         self.record(self.embedded.resume_resolve_json(flight, replies_json))
     }
 
@@ -1027,6 +1115,11 @@ pub fn tab_url_matches(pattern: &str, url: &str) -> bool {
     orbital_core::embed::tab_url_matches(pattern, url)
 }
 
+/// What a host's refused answer means to a client: a `RefusalWire` as JSON from the answer's HTTP `status` and `body`.
+pub fn refusal_of_answer(status: u16, body: &str) -> Result<String, String> {
+    orbital_core::client::refusal::refusal_of_answer_json(status, body)
+}
+
 /// One question (a `ContractQuery` as JSON) for a host with no registered program: the kernel's answer on an empty kernel, as JSON.
 pub fn contract_query_without_program(query_json: &str) -> Result<String, String> {
     parse::<orbital_core::runtime::kernel::contract_query::ContractQuery>(query_json, "query_json")
@@ -1131,6 +1224,47 @@ pub fn evaluate_traced(context_json: &str, expression_json: &str) -> Result<Stri
 /// A listen route's `with` mapping (`{ field: SExpr }`, empty for none) applied to the source payload: the mapped payload as JSON.
 pub fn map_listen_payload(mapping_json: &str, payload_json: &str) -> Result<String, String> {
     orbital_core::embed::eval_wire::map_listen_payload_json(Some(mapping_json), payload_json)
+}
+
+/// The pattern `route` resolves to among `patterns_json` (`string[]`): the most specific match, the first declared on a
+/// tie (EXEC-ENDPOINT-3); `None` when no pattern matches.
+pub fn best_path_match(route: &str, patterns_json: &str) -> Result<Option<String>, String> {
+    let patterns: Vec<String> = parse(patterns_json, "patterns_json")?;
+    Ok(orbital_core::route::best_path_match(route, patterns.iter().map(String::as_str)).map(str::to_string))
+}
+
+/// The `:param` values `route` gives `pattern`, raw, as a JSON object; `null` when the route does not match.
+pub fn route_params(pattern: &str, route: &str) -> Result<String, String> {
+    to_json(&orbital_core::route::route_params(pattern, route))
+}
+
+/// The event a client host's `outcome_json` (`{ ok } | { error, kind } | { unprovided }`) fires on the ask's `completion_json`
+/// route, as `{ trait, entityId?, event, payload }`; `null` when the ask declared no route for that outcome.
+pub fn host_ask_route(completion_json: &str, outcome_json: &str) -> Result<Option<String>, String> {
+    let completion: orbital_core::HostAskCompletion = parse(completion_json, "completion_json")?;
+    let outcome: orbital_core::client::client_core::HostAskOutcome = parse(outcome_json, "outcome_json")?;
+    let Some((event, payload)) = orbital_core::client::client_core::host_ask_route(&completion, &outcome) else {
+        return Ok(None);
+    };
+    let route = HostAskRouteWire { trait_name: completion.trait_name, entity_id: completion.entity_id, event, payload };
+    to_json(&route).map(Some)
+}
+
+#[derive(Serialize)]
+struct HostAskRouteWire {
+    #[serde(rename = "trait")]
+    trait_name: String,
+    #[serde(rename = "entityId", skip_serializing_if = "Option::is_none")]
+    entity_id: Option<String>,
+    event: String,
+    payload: orbital_core::Value,
+}
+
+/// The declared locale `path` renders under: the one its first segment names, else the viewer's when declared, else the
+/// first declared; `None` when `locales_json` (`string[]`) is empty.
+pub fn locale_of_path(path: &str, locales_json: &str, viewer: Option<String>) -> Result<Option<String>, String> {
+    let locales: Vec<String> = parse(locales_json, "locales_json")?;
+    Ok(orbital_core::messages::viewer_locale_of_path(&locales, path, viewer.as_deref()).map(str::to_string))
 }
 
 /// The rows (`EntityRow[]` as JSON) that pass the `@read` policy and the call-site filter (each an `SExpr` or empty).

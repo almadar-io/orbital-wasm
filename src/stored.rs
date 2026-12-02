@@ -4,6 +4,7 @@
 
 use crate::api::{ApiError, ServerApi};
 use orbital_core::embed::wire::{IoAnswerWire, IoRequestWire};
+use orbital_core::embed::ServerRefusal;
 use orbital_core::runtime::entity_source::EntitySource;
 use orbital_core::runtime::kernel::EntryError;
 use orbital_core::runtime::resumable::{BlockingHost, IoRequest};
@@ -91,17 +92,17 @@ impl StoredServer {
         &self.api
     }
 
-    pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, String> {
+    pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, ServerRefusal> {
         let progress = self.api.start(orbital, request_json)?;
         self.pump(progress, Flight::Dispatch)
     }
 
-    pub fn resume(&self, flight: u64, replies_json: &str) -> Result<String, String> {
+    pub fn resume(&self, flight: u64, replies_json: &str) -> Result<String, ServerRefusal> {
         self.go_on(flight, replies_json, Flight::Dispatch)
     }
 
     /// [`ServerApi::next`], the started request's row asks answered from the store.
-    pub fn next(&self) -> Result<String, String> {
+    pub fn next(&self) -> Result<String, ServerRefusal> {
         let next: Value =
             serde_json::from_str(&self.api.next()?).map_err(|e| format!("parse next: {e}"))?;
         let Value::Object(mut started) = next else {
@@ -117,8 +118,8 @@ impl StoredServer {
         json(&started)
     }
 
-    pub fn holds_lane(&self, flight: u64) -> bool {
-        self.api.holds_lane(flight)
+    pub fn holds_process(&self, flight: u64) -> bool {
+        self.api.holds_process(flight)
     }
 
     pub fn open_session_stream(&self, client: &str) -> u64 {
@@ -129,13 +130,18 @@ impl StoredServer {
         self.api.close_session_stream(id)
     }
 
-    pub fn resolve_rows(&self, ref_json: &str, client_id: Option<&str>) -> Result<String, String> {
+    pub fn resolve_rows(&self, ref_json: &str, client_id: Option<&str>) -> Result<String, ServerRefusal> {
         let progress = self.api.resolve_rows(ref_json, client_id)?;
         self.pump(progress, Flight::Resolve)
     }
 
-    pub fn resume_resolve(&self, flight: u64, replies_json: &str) -> Result<String, String> {
+    pub fn resume_resolve(&self, flight: u64, replies_json: &str) -> Result<String, ServerRefusal> {
         self.go_on(flight, replies_json, Flight::Resolve)
+    }
+
+    /// The kernel's wake for a resolve that awaits no host request ([`ServerApi::when_resolve_ready`]).
+    pub fn when_resolve_ready(&self, flight: u64, wake: Box<dyn FnOnce() + Send>) -> bool {
+        self.api.when_resolve_ready(flight, wake)
     }
 
     pub fn abandon(&self, flight: u64) -> bool {
@@ -152,7 +158,7 @@ impl StoredServer {
         slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn go_on(&self, flight: u64, host_replies_json: &str, kind: Flight) -> Result<String, String> {
+    fn go_on(&self, flight: u64, host_replies_json: &str, kind: Flight) -> Result<String, ServerRefusal> {
         let host: Vec<Value> = serde_json::from_str(host_replies_json)
             .map_err(|e| format!("parse replies_json: {e}"))?;
         let mut replies = self.held_of(kind).remove(&flight).unwrap_or_default();
@@ -167,7 +173,7 @@ impl StoredServer {
 
     /// Answer the row requests of an awaiting progress from the store, resuming while only rows were asked, and
     /// return the first progress that is done or still waits on the host.
-    fn pump(&self, mut progress: String, kind: Flight) -> Result<String, String> {
+    fn pump(&self, mut progress: String, kind: Flight) -> Result<String, ServerRefusal> {
         loop {
             let mut value: Value =
                 serde_json::from_str(&progress).map_err(|e| format!("parse progress: {e}"))?;
@@ -183,6 +189,10 @@ impl StoredServer {
                 .and_then(Value::as_array_mut)
                 .ok_or("an awaiting progress has no requests")?;
             let mut answered = self.held_of(kind).remove(&flight).unwrap_or_default();
+            if matches!(kind, Flight::Resolve) && requests.is_empty() {
+                self.held_of(kind).insert(flight, answered);
+                return json(&value);
+            }
             let mut host_owned = Vec::new();
             for pending in std::mem::take(requests) {
                 let wire: IoRequestWire = serde_json::from_value(
@@ -256,20 +266,20 @@ impl ServerHandle {
         &self.0
     }
 
-    pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, String> {
+    pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, ServerRefusal> {
         self.0.start(orbital, request_json)
     }
 
-    pub fn resume(&self, flight: u64, replies_json: &str) -> Result<String, String> {
+    pub fn resume(&self, flight: u64, replies_json: &str) -> Result<String, ServerRefusal> {
         self.0.resume(flight, replies_json)
     }
 
-    pub fn next(&self) -> Result<String, String> {
+    pub fn next(&self) -> Result<String, ServerRefusal> {
         self.0.next()
     }
 
-    pub fn holds_lane(&self, flight: u64) -> bool {
-        self.0.holds_lane(flight)
+    pub fn holds_process(&self, flight: u64) -> bool {
+        self.0.holds_process(flight)
     }
 
     pub fn open_session_stream(&self, client: &str) -> u64 {
@@ -280,12 +290,16 @@ impl ServerHandle {
         self.0.close_session_stream(id)
     }
 
-    pub fn resolve_rows(&self, ref_json: &str, client_id: Option<&str>) -> Result<String, String> {
+    pub fn resolve_rows(&self, ref_json: &str, client_id: Option<&str>) -> Result<String, ServerRefusal> {
         self.0.resolve_rows(ref_json, client_id)
     }
 
-    pub fn resume_resolve(&self, flight: u64, replies_json: &str) -> Result<String, String> {
+    pub fn resume_resolve(&self, flight: u64, replies_json: &str) -> Result<String, ServerRefusal> {
         self.0.resume_resolve(flight, replies_json)
+    }
+
+    pub fn when_resolve_ready(&self, flight: u64, wake: Box<dyn FnOnce() + Send>) -> bool {
+        self.0.when_resolve_ready(flight, wake)
     }
 
     pub fn abandon(&self, flight: u64) -> bool {
