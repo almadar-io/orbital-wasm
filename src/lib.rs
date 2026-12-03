@@ -967,8 +967,8 @@ impl Server {
     }
 
     #[wasm_bindgen(js_name = relayTick)]
-    pub fn relay_tick(&self, orbital: &str, request_json: &str) -> Result<String, JsError> {
-        self.api.relay_tick(orbital, request_json).map_err(js)
+    pub fn relay_tick(&self, orbital: &str, request_json: &str, now_ms: f64) -> Result<bool, JsError> {
+        self.api.relay_tick(orbital, request_json, now_ms.max(0.0) as u64).map_err(js)
     }
 
     #[wasm_bindgen(js_name = setTickRelayInterval)]
@@ -977,14 +977,14 @@ impl Server {
             .set_tick_relay_interval(interval_ms.max(0.0) as u64);
     }
 
-    #[wasm_bindgen(js_name = flushTickRelay)]
-    pub fn flush_tick_relay(&self) -> Result<String, JsError> {
-        self.api.flush_tick_relay().map_err(js)
+    #[wasm_bindgen(js_name = wake)]
+    pub fn wake(&self, now_ms: f64) -> Result<String, JsError> {
+        self.api.wake(now_ms.max(0.0) as u64).map_err(js)
     }
 
-    #[wasm_bindgen(js_name = tickPass)]
-    pub fn tick_pass(&self, now_ms: f64) -> Result<String, JsError> {
-        self.api.tick_pass(now_ms.max(0.0) as u64).map_err(js)
+    #[wasm_bindgen(js_name = nextWakeInMs)]
+    pub fn next_wake_in_ms(&self, now_ms: f64) -> Option<f64> {
+        self.api.next_wake_in_ms(now_ms.max(0.0) as u64).map(|ms| ms as f64)
     }
 
     #[wasm_bindgen(js_name = setStateful)]

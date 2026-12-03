@@ -950,12 +950,12 @@ impl ServerApi {
         self.embedded.release_client(client);
     }
 
-    /// Queue the tick-stamped `request_json` (an `EventRequest`) of `orbital` for the coalesced peer relay; the window's
-    /// length in ms when it opened one, else `null` (JSON).
-    pub fn relay_tick(&self, orbital: &str, request_json: &str) -> Result<String, String> {
+    /// Queue the tick-stamped `request_json` (an `EventRequest`) of `orbital`, at monotonic `now_ms`, for the coalesced
+    /// peer relay; `false` when it carries no tick. Its window's items come out of [`Self::wake`].
+    pub fn relay_tick(&self, orbital: &str, request_json: &str, now_ms: u64) -> Result<bool, String> {
         self.record(
             parse::<orbital_core::EventRequest>(request_json, "request_json")
-                .and_then(|request| to_json(&self.embedded.relay_tick(orbital, &request))),
+                .map(|request| self.embedded.relay_tick(orbital, &request, now_ms)),
         )
     }
 
@@ -964,15 +964,15 @@ impl ServerApi {
         self.embedded.set_tick_relay_interval(interval_ms);
     }
 
-    /// Every queued relay item (`LiveBroadcastItem[]` as JSON); the window closes.
-    pub fn flush_tick_relay(&self) -> Result<String, String> {
-        self.record(to_json(&self.embedded.flush_tick_relay()))
+    /// One wake of the program's clock at monotonic `now_ms` (`EmbeddedServer::wake`), as `Wake` JSON: the ticks due by
+    /// orbital, the relayed items whose window closed, and the next wake.
+    pub fn wake(&self, now_ms: u64) -> Result<String, String> {
+        self.record(to_json(&self.embedded.wake(now_ms)))
     }
 
-    /// One tick pass at monotonic `now_ms`: the `(trait, tick)` pairs due now that this server runs, by orbital, as
-    /// `{ [orbital]: FiredTick[] }` JSON (`EmbeddedServer::tick_pass`).
-    pub fn tick_pass(&self, now_ms: u64) -> Result<String, String> {
-        self.record(to_json(&self.embedded.tick_pass(now_ms)))
+    /// How long after monotonic `now_ms` the host wakes the clock next; `None` while nothing is ever due.
+    pub fn next_wake_in_ms(&self, now_ms: u64) -> Option<u64> {
+        self.embedded.next_wake_in_ms(now_ms)
     }
 
     /// This host holds the circuit state: a client's copy is taken only on a delegated leg.
