@@ -152,6 +152,21 @@ impl Kernel {
             .map_err(js)
     }
 
+    /// Post one `ClientIn` (JSON) into the client port; answers the input's number, which every `ClientOut` it causes carries.
+    pub fn post(&self, message_json: &str) -> Result<f64, JsError> {
+        self.api.post(message_json).map(|input| input as f64).map_err(js)
+    }
+
+    /// Run what was posted, at the monotonic `nowMs`, until every job waits on an answer.
+    pub fn run(&self, now_ms: f64) {
+        self.pumped(self.api.run(now_ms.max(0.0) as u64));
+    }
+
+    /// Everything the port asks of the host now: a JSON array of `ClientOut`.
+    pub fn take(&self) -> Result<String, JsError> {
+        self.api.take().map_err(js)
+    }
+
     /// Load a lazy page's resolved program into this kernel, so the page runs in its program's one kernel (EXEC-LOAD-2).
     #[wasm_bindgen(js_name = registerLazy)]
     pub fn register_lazy(&self, resolved_schema_json: &[u8]) -> Result<(), JsError> {

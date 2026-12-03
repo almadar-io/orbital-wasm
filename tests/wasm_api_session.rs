@@ -1432,3 +1432,49 @@ fn control_an_echo_of_a_blob_the_kernel_let_go_is_refused() {
     let refused = kernel.fold_in_order(kernel.open_flight(), &guest_client_answer(json!({ "$blob": 5 })), None, None).unwrap_err();
     assert!(refused.contains("never handed"), "{refused}");
 }
+
+/// P-058 W12: a browser drives the kernel through `post`, `run` and `take` alone: it answers the register, then each
+/// `post` out with the raw answer, and the input it posted ends `done`.
+#[test]
+fn a_host_drives_a_dispatch_through_post_run_and_take() {
+    let schema = std::fs::read_to_string(embed_dir().join("resolved/basic-entity.json")).unwrap();
+    let kernel = KernelApi::new(&schema, "c").unwrap();
+    let input = kernel.post(&json!({ "kind": "dispatch", "trait": "TaskCRUD", "event": "INIT", "payload": {} }).to_string()).unwrap();
+    let mut kinds = Vec::new();
+    for _ in 0..8 {
+        kernel.run(0);
+        let outs = parsed(&kernel.take().unwrap());
+        let outs = outs.as_array().unwrap();
+        if outs.is_empty() {
+            break;
+        }
+        for out in outs {
+            let kind = out["kind"].as_str().unwrap().to_string();
+            match kind.as_str() {
+                "register" => {
+                    kernel.post(&json!({ "kind": "registered", "answer": { "kind": "answered", "status": 404, "body": "" } }).to_string()).unwrap();
+                }
+                "post" => {
+                    let body = json!({ "success": true }).to_string();
+                    kernel.post(&json!({ "kind": "answer", "ask": out["ask"], "answer": { "kind": "answered", "status": 200, "body": body } }).to_string()).unwrap();
+                }
+                "done" => assert_eq!(out["input"], input, "{out}"),
+                _ => {}
+            }
+            kinds.push(kind);
+        }
+    }
+    for kind in ["register", "local", "post", "done"] {
+        assert!(kinds.iter().any(|k| k == kind), "{kind} in {kinds:?}");
+    }
+    assert!(!kinds.iter().any(|k| k == "failed"), "{kinds:?}");
+}
+
+#[test]
+fn control_a_message_the_port_cannot_read_is_the_error_and_the_last_error() {
+    let schema = std::fs::read_to_string(embed_dir().join("resolved/basic-entity.json")).unwrap();
+    let kernel = KernelApi::new(&schema, "c").unwrap();
+    let err = kernel.post(&json!({ "kind": "nonsense" }).to_string()).unwrap_err();
+    assert_eq!(kernel.last_error(), err);
+    assert_eq!(parsed(&kernel.take().unwrap()), json!([]), "control: a refused message causes nothing");
+}

@@ -38,7 +38,7 @@ impl From<EntryError> for ApiError {
 }
 
 pub struct KernelApi {
-    embedded: EmbeddedKernel,
+    port: orbital_core::client::ClientPort,
     last_error: Mutex<String>,
     trace: std::sync::Arc<orbital_core::runtime::dispatch_trace::TraceFeed>,
     held: Mutex<orbital_core::held_values::HeldValues>,
@@ -94,11 +94,11 @@ impl KernelApi {
     pub fn new(resolved_schema_json: &str, client_id: &str) -> Result<Self, ApiError> {
         let schema: OrbitalSchema =
             parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
-        let embedded = EmbeddedKernel::new(schema, client_id)?;
+        let port = orbital_core::client::ClientPort::new(schema, client_id)?;
         let trace = std::sync::Arc::new(orbital_core::runtime::dispatch_trace::TraceFeed::default());
-        embedded.kernel().set_dispatch_observer(Some(std::sync::Arc::new(trace.observer())));
+        port.kernel().embedded().kernel().set_dispatch_observer(Some(std::sync::Arc::new(trace.observer())));
         Ok(Self {
-            embedded,
+            port,
             last_error: Mutex::new(String::new()),
             trace,
             held: Mutex::new(orbital_core::held_values::HeldValues::new()),
@@ -115,7 +115,23 @@ impl KernelApi {
     }
 
     pub fn embedded(&self) -> &EmbeddedKernel {
-        &self.embedded
+        self.port.kernel().embedded()
+    }
+
+    /// Post one `ClientIn` (JSON) into the client port; nothing runs until [`Self::run`]. Answers the input's number.
+    pub fn post(&self, message_json: &str) -> Result<u64, String> {
+        self.record(self.read_held(message_json, "client message").map(|message| self.port.post(message)))
+    }
+
+    /// Run what was posted, at the host's monotonic `now_ms`, until every job waits on an answer.
+    pub fn run(&self, now_ms: u64) {
+        self.port.run(now_ms);
+    }
+
+    /// Everything the port asks of the host now, in order, as one JSON array of `ClientOut`.
+    pub fn take(&self) -> Result<String, String> {
+        let outs: Vec<orbital_core::client::ClientOut> = std::iter::from_fn(|| self.port.take()).collect();
+        self.record(self.json(&outs))
     }
 
     /// [`Self::dispatch`] with the payload the kernel holds under `ticket` (a gpu completion's).
@@ -127,8 +143,8 @@ impl KernelApi {
         ticket: u64,
     ) -> Result<String, String> {
         self.record((|| {
-            self.embedded.owning_orbital(trait_name)?;
-            self.json(&self.embedded.dispatch_held(trait_name, entity_id, event, ticket)?)
+            self.embedded().owning_orbital(trait_name)?;
+            self.json(&self.embedded().dispatch_held(trait_name, entity_id, event, ticket)?)
         })())
     }
 
@@ -146,14 +162,14 @@ impl KernelApi {
         payload_json: Option<&str>,
     ) -> Result<String, String> {
         self.record((|| {
-            self.embedded.owning_orbital(trait_name)?;
+            self.embedded().owning_orbital(trait_name)?;
             let payload: Value = match payload_json {
                 Some(s) if !s.is_empty() => parse(s, "payload_json")?,
                 _ => Value::Null,
             };
             self.json(
                 &self
-                    .embedded
+                    .embedded()
                     .dispatch(trait_name, entity_id, event, payload)?,
             )
         })())
@@ -173,13 +189,13 @@ impl KernelApi {
                 }
                 _ => HashSet::new(),
             };
-            self.json(&self.embedded.apply_server_response_since(&response, &already, None)?)
+            self.json(&self.embedded().apply_server_response_since(&response, &already, None)?)
         })())
     }
 
     /// Open a flight for work the kernel did not wire (a dispatch the host ran on its own, a frame's browser leg).
     pub fn open_flight(&self) -> u64 {
-        self.embedded.open_flight()
+        self.embedded().open_flight()
     }
 
     /// [`Self::apply_server_response`] in flight order (EXEC-CONC-8): a `FoldProgressWire` as JSON, the answer folded
@@ -209,7 +225,7 @@ impl KernelApi {
                 _ => HashSet::new(),
             };
             let progress = match self
-                .embedded
+                .embedded()
                 .fold_in_order(flight, response, already)?
             {
                 FoldProgress::Applied(fold) => FoldProgressWire::Applied { fold: *fold },
@@ -228,7 +244,7 @@ impl KernelApi {
     ) -> Result<String, String> {
         self.record((|| {
             let emitted: orbital_core::EmittedEvent = self.read_held(emitted_json, "emitted_json")?;
-            let progress = match self.embedded.deliver_emit_to_listeners(flight, emitted)? {
+            let progress = match self.embedded().deliver_emit_to_listeners(flight, emitted)? {
                 FoldProgress::Applied(fold) => FoldProgressWire::Applied { fold: *fold },
                 FoldProgress::Queued { ticket } => FoldProgressWire::Queued { ticket },
             };
@@ -241,7 +257,7 @@ impl KernelApi {
     pub fn deliver_origin_emit(&self, flight: u64, emitted_json: &str) -> Result<String, String> {
         self.record((|| {
             let emitted: orbital_core::EmittedEvent = self.read_held(emitted_json, "emitted_json")?;
-            let progress = match self.embedded.deliver_origin_emit(flight, emitted)? {
+            let progress = match self.embedded().deliver_origin_emit(flight, emitted)? {
                 FoldProgress::Applied(fold) => FoldProgressWire::Applied { fold: *fold },
                 FoldProgress::Queued { ticket } => FoldProgressWire::Queued { ticket },
             };
@@ -252,7 +268,7 @@ impl KernelApi {
     /// The oldest queued answer that can fold now, folded: a `FoldedNextWire` as JSON, or `None` when nothing waits.
     pub fn next_fold(&self) -> Result<Option<String>, String> {
         self.record(
-            self.embedded
+            self.embedded()
                 .next_fold()
                 .map(|next| {
                     self.json(&match next.outcome {
@@ -272,14 +288,14 @@ impl KernelApi {
 
     /// The flight is done: its answers are folded, or the host gave up on them.
     pub fn end_flight(&self, flight: u64) -> bool {
-        self.embedded.end_flight(flight)
+        self.embedded().end_flight(flight)
     }
 
     /// The leg as a host that holds the circuit state takes it: only the `[shared]` frame rows its traits read.
     pub fn stateful_leg(&self, leg_json: &str) -> Result<String, String> {
         self.record((|| {
             let leg: orbital_core::EventRequest = parse(leg_json, "leg_json")?;
-            self.json(&self.embedded.stateful_leg(leg))
+            self.json(&self.embedded().stateful_leg(leg))
         })())
     }
 
@@ -308,12 +324,12 @@ impl KernelApi {
 
     /// What to post when the host refuses a leg with `SESSION_ENDED`: a `ReseedPlan` as JSON from a `SessionHeld`.
     pub fn plan_reseed(&self, session_held_json: &str) -> Result<String, String> {
-        self.record(orbital_core::client::bridge::plans::reseed(&self.embedded, session_held_json).and_then(|plan| self.json(&plan)))
+        self.record(orbital_core::client::bridge::plans::reseed(&self.embedded(), session_held_json).and_then(|plan| self.json(&plan)))
     }
 
     /// The `$FRAMES` request for a host that numbered `session`'s frames past version `since`.
     pub fn resync_leg(&self, session: &str, since: u64) -> Result<String, String> {
-        self.record(self.json(&orbital_core::client::bridge::plans::resync(&self.embedded, session, since)))
+        self.record(self.json(&orbital_core::client::bridge::plans::resync(&self.embedded(), session, since)))
     }
 
     /// Dispatch a mount batch (`MountSeed[]` as JSON); a `MountWire` as JSON.
@@ -331,18 +347,18 @@ impl KernelApi {
                 Some(s) if !s.is_empty() => parse(s, "payload_json")?,
                 _ => Value::Null,
             };
-            self.json(&self.embedded.dispatch_route_mount_crumbed(route, crumb, &seeds, entity_id, payload)?)
+            self.json(&self.embedded().dispatch_route_mount_crumbed(route, crumb, &seeds, entity_id, payload)?)
         })())
     }
 
     /// The delta a painter at version `since` of this kernel's frames needs: empty when current, else a snapshot.
     pub fn frames_since(&self, since: u64) -> Result<String, String> {
-        self.record(self.json(&self.embedded.frames_since(since)?))
+        self.record(self.json(&self.embedded().frames_since(since)?))
     }
 
     /// The resync this client owes now (a `FramesResync` as JSON), or `None`: asked after each `end_flight`.
     pub fn frames_resync(&self) -> Result<Option<String>, String> {
-        self.record(self.embedded.frames_resync().map(|resync| self.json(&resync)).transpose())
+        self.record(self.embedded().frames_resync().map(|resync| self.json(&resync)).transpose())
     }
 
     pub fn restore(
@@ -353,7 +369,7 @@ impl KernelApi {
     ) -> Result<String, String> {
         self.record((|| {
             let snapshot: TraitSnapshot = parse(snapshot_json, "snapshot_json")?;
-            self.json(&self.embedded.restore(trait_name, entity_id, snapshot))
+            self.json(&self.embedded().restore(trait_name, entity_id, snapshot))
         })())
     }
 
@@ -364,13 +380,13 @@ impl KernelApi {
         entity_id: Option<&str>,
     ) -> Result<String, String> {
         self.record((|| {
-            self.json(&self.embedded.tick(trait_name, tick_name, entity_id)?)
+            self.json(&self.embedded().tick(trait_name, tick_name, entity_id)?)
         })())
     }
 
     /// `None` when no tick is due this frame.
     pub fn frame(&self, now_ms: u64) -> Result<Option<String>, String> {
-        self.record((|| match self.embedded.frame(now_ms)? {
+        self.record((|| match self.embedded().frame(now_ms)? {
             None => Ok(None),
             Some(wire) => {
                 if let Some(first) = wire.errors.first() {
@@ -382,15 +398,15 @@ impl KernelApi {
     }
 
     pub fn frame_pause(&self) {
-        self.embedded.frame_pause();
+        self.embedded().frame_pause();
     }
 
     pub fn frame_resume(&self) {
-        self.embedded.frame_resume();
+        self.embedded().frame_resume();
     }
 
     pub fn tick_count(&self) -> usize {
-        self.embedded.tick_count()
+        self.embedded().tick_count()
     }
 
     /// The theme key the server bound to this client's session with `theme/set`, mirrored from its frames; `None` when
@@ -398,16 +414,16 @@ impl KernelApi {
     /// Seed the identity the browser kept (`FrameIdentity` JSON) while no server frame has set one; `false` when one has.
     pub fn seed_identity(&self, identity_json: &str) -> Result<bool, String> {
         let identity: orbital_core::effects::FrameIdentity = parse(identity_json, "identity")?;
-        Ok(self.embedded.seed_cached_identity(&identity))
+        Ok(self.embedded().seed_cached_identity(&identity))
     }
 
     /// The identity this client holds as `FrameIdentity` JSON, for the browser to keep; `None` while pending.
     pub fn session_identity(&self) -> Result<Option<String>, String> {
-        self.embedded.session_identity_frame().map(|identity| to_json(&identity)).transpose()
+        self.embedded().session_identity_frame().map(|identity| to_json(&identity)).transpose()
     }
 
     pub fn session_theme(&self) -> Option<String> {
-        self.embedded
+        self.embedded()
             .kernel()
             .session_theme()
             .map(|key| key.to_string())
@@ -415,40 +431,40 @@ impl KernelApi {
 
     /// Seed the locale the browser kept while this client holds none; `false` when it holds one or `code` is undeclared.
     pub fn seed_locale(&self, code: &str) -> bool {
-        self.embedded.seed_cached_locale(code)
+        self.embedded().seed_cached_locale(code)
     }
 
     pub fn session_locale(&self) -> Option<String> {
-        self.embedded.kernel().session_locale().map(|code| code.to_string())
+        self.embedded().kernel().session_locale().map(|code| code.to_string())
     }
 
     pub fn trait_config(&self, trait_name: &str) -> Result<String, String> {
-        self.record((|| self.json(&self.embedded.trait_config(trait_name)?))())
+        self.record((|| self.json(&self.embedded().trait_config(trait_name)?))())
     }
 
     pub fn dispatch_mode(&self, trait_name: &str) -> Result<String, String> {
-        self.record((|| self.json(&self.embedded.dispatch_mode(trait_name)?))())
+        self.record((|| self.json(&self.embedded().dispatch_mode(trait_name)?))())
     }
 
     pub fn host_dispatch_mode(&self, trait_name: &str) -> Result<String, String> {
-        self.record(self.json(&self.embedded.host_dispatch_mode(trait_name)))
+        self.record(self.json(&self.embedded().host_dispatch_mode(trait_name)))
     }
 
     pub fn get_state(&self, trait_name: &str, entity_id: Option<&str>) -> String {
-        self.embedded.get_state(trait_name, entity_id)
+        self.embedded().get_state(trait_name, entity_id)
     }
 
     pub fn snapshot(&self) -> Result<String, String> {
-        self.record(self.json(&self.embedded.snapshot()))
+        self.record(self.json(&self.embedded().snapshot()))
     }
 
     pub fn set_theme_mode(&self, mode: &str) -> Result<(), String> {
-        self.record(parse_theme_mode(mode).map(|m| self.embedded.set_theme_mode(m)))
+        self.record(parse_theme_mode(mode).map(|m| self.embedded().set_theme_mode(m)))
     }
 
     /// The host runs the listeners of every emit it marks `dispatched` (a worklist host).
     pub fn set_host_fans_out(&self, fans_out: bool) {
-        self.embedded.set_host_fans_out(fans_out);
+        self.embedded().set_host_fans_out(fans_out);
     }
 
     /// Record each dispatch as a trace item, for the host's `program/live { kind: "trace" }` streams (EXEC-DIST-14).
@@ -483,28 +499,28 @@ impl KernelApi {
 
     /// The host's cost meter for this kernel (EXEC-COST-1).
     pub fn set_cost_meter(&self, meter: Option<std::sync::Arc<dyn orbital_core::cost::CostMeter>>) {
-        self.embedded.kernel().set_cost_meter(meter);
+        self.embedded().kernel().set_cost_meter(meter);
     }
 
     /// Carry each hop's `@entity` before and after it on the dispatch's transitions, for a verifier (EXEC-STEP-10).
     pub fn set_record_entity_after(&self, record: bool) {
-        self.embedded.set_record_entity_after(record);
+        self.embedded().set_record_entity_after(record);
     }
 
     /// Carry each executed hop's effects on the dispatch's transitions, for a verifier or debugger (P-049).
     pub fn set_hop_effects(&self, carry: bool) {
-        self.embedded.set_hop_effects(carry);
+        self.embedded().set_hop_effects(carry);
     }
 
     /// Carry each tick's `effectResults` on the frame response, for a verifier (P-015).
     pub fn set_frame_effect_results(&self, carry: bool) {
-        self.embedded.set_frame_effect_results(carry);
+        self.embedded().set_frame_effect_results(carry);
     }
 
     pub fn resolve_rows(&self, ref_json: &str) -> Result<String, String> {
         self.record(
             parse::<orbital_core::runtime::row_query::RowSetRef>(ref_json, "ref_json")
-                .and_then(|reference| self.embedded.resolve_rows(&reference))
+                .and_then(|reference| self.embedded().resolve_rows(&reference))
                 .and_then(|page| self.json(&page)),
         )
     }
@@ -512,7 +528,7 @@ impl KernelApi {
     pub fn seed(&self, entity_type: &str, rows_json: &str) -> Result<(), String> {
         self.record(
             parse::<Vec<Value>>(rows_json, "rows_json")
-                .and_then(|rows| self.embedded.seed(entity_type, rows)),
+                .and_then(|rows| self.embedded().seed(entity_type, rows)),
         )
     }
 
@@ -521,7 +537,7 @@ impl KernelApi {
     pub fn remount(&self, traits_json: &str) -> Result<String, String> {
         self.record(
             parse::<Vec<String>>(traits_json, "traits_json")
-                .map(|t| self.embedded.remount(t))
+                .map(|t| self.embedded().remount(t))
                 .and_then(|left| self.json(&left)),
         )
     }
@@ -536,41 +552,41 @@ impl KernelApi {
     ) -> Result<String, String> {
         self.record(
             parse::<Vec<String>>(traits_json, "traits_json")
-                .and_then(|t| self.embedded.enter(route_path, mount_key, t))
+                .and_then(|t| self.embedded().enter(route_path, mount_key, t))
                 .and_then(|entered| self.json(&entered)),
         )
     }
 
     /// Every trait the page entered leaves: the legs that release them (`Left[]` as JSON).
     pub fn leave(&self) -> Result<String, String> {
-        self.record(self.json(&self.embedded.leave()))
+        self.record(self.json(&self.embedded().leave()))
     }
 
     /// The page's locale `i18n/t` paints in when a dispatch names none (`None`: the program's first declared).
     pub fn set_viewer_locale(&self, locale: Option<String>) -> Result<(), String> {
-        self.record(self.embedded.set_viewer_locale(locale).map_err(|e| e.to_string()))
+        self.record(self.embedded().set_viewer_locale(locale).map_err(|e| e.to_string()))
     }
 
     pub fn mount(&self, traits_json: &str) -> Result<(), String> {
         self.record(
-            parse::<Vec<String>>(traits_json, "traits_json").map(|t| self.embedded.mount(t)),
+            parse::<Vec<String>>(traits_json, "traits_json").map(|t| self.embedded().mount(t)),
         )
     }
 
     /// The kernel's mounts for a host start on `side` (`client|server|process|start`), `MountSeed[]` as JSON.
     pub fn boot_mounts(&self, side: &str) -> Result<String, String> {
-        self.record(side_of(side).and_then(|side| self.json(&self.embedded.boot_mounts(side))))
+        self.record(side_of(side).and_then(|side| self.json(&self.embedded().boot_mounts(side))))
     }
 
     /// The kernel's mounts for a client opening `route_path`, `MountSeed[]` as JSON.
     pub fn route_mounts(&self, route_path: &str) -> Result<String, String> {
-        self.record(self.json(&self.embedded.route_mounts(route_path)))
+        self.record(self.json(&self.embedded().route_mounts(route_path)))
     }
 
     /// The circuit a client mounts for `page` or `route` (neither: the initial page), a `PageCircuit` as JSON.
     pub fn page_circuit(&self, page: Option<&str>, route: Option<&str>) -> Result<String, String> {
         self.record(
-            self.embedded
+            self.embedded()
                 .page_circuit(page, route)
                 .and_then(|c| self.json(&c)),
         )
@@ -583,7 +599,7 @@ impl KernelApi {
                 query_json,
                 "query_json",
             )
-            .and_then(|query| self.embedded.contract_query(query))
+            .and_then(|query| self.embedded().contract_query(query))
             .and_then(|answer| self.json(&answer)),
         )
     }
@@ -592,13 +608,13 @@ impl KernelApi {
     pub fn unmount(&self, traits_json: &str) -> Result<String, String> {
         self.record(
             parse::<Vec<String>>(traits_json, "traits_json")
-                .map(|t| self.embedded.unmount(t))
+                .map(|t| self.embedded().unmount(t))
                 .and_then(|left| self.json(&left)),
         )
     }
 
     pub fn set_trait_on_screen(&self, trait_name: &str, on_screen: bool) {
-        self.embedded.set_trait_on_screen(trait_name, on_screen);
+        self.embedded().set_trait_on_screen(trait_name, on_screen);
     }
 
     pub fn last_error(&self) -> String {
@@ -612,13 +628,13 @@ impl KernelApi {
     pub fn register_lazy(&self, resolved_schema_json: &str) -> Result<(), String> {
         self.record((|| {
             let schema: OrbitalSchema = parse_program(resolved_schema_json, "lazy schema")?;
-            self.embedded.register_lazy(schema).map_err(|e| e.to_string())
+            self.embedded().register_lazy(schema).map_err(|e| e.to_string())
         })())
     }
 
     /// The page entered under `mount_key` closes; nothing when another page of this kernel entered since.
     pub fn leave_mount(&self, mount_key: &str) -> Result<String, String> {
-        self.record(self.json(&self.embedded.leave_mount(mount_key)))
+        self.record(self.json(&self.embedded().leave_mount(mount_key)))
     }
 }
 
