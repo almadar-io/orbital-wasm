@@ -796,6 +796,11 @@ impl Server {
         self.api.live_items(response_json, client_id.as_deref()).map_err(js)
     }
 
+    #[wasm_bindgen(js_name = liveMessageItem)]
+    pub fn live_message_item(&self, trait_name: &str, event: &str, payload_json: &str, client_id: Option<String>) -> Result<String, JsError> {
+        self.api.live_message_item(trait_name, event, payload_json, client_id.as_deref()).map_err(js)
+    }
+
     #[wasm_bindgen(js_name = liveItemsCompletion)]
     pub fn live_items_completion(&self, ran_json: &str, response_json: &str, client_id: Option<String>) -> Result<String, JsError> {
         self.api.live_items_completion(ran_json, response_json, client_id.as_deref()).map_err(js)

@@ -734,6 +734,11 @@ impl ServerApi {
         self.record(self.embedded.kernel().live_items_json(response_json, client_id))
     }
 
+    /// One live message of a running `call-service`, stamped by the kernel as its calling trait, as `LiveBroadcastItem` JSON.
+    pub fn live_message_item(&self, trait_name: &str, event: &str, payload_json: &str, client_id: Option<&str>) -> Result<String, String> {
+        self.record(self.embedded.kernel().live_message_item_json(trait_name, event, payload_json, client_id))
+    }
+
     /// [`Self::live_items`] for a deferred completion (`ran_json`: `{ orbital?, traitName, event, payload?, entityId }`).
     pub fn live_items_completion(&self, ran_json: &str, response_json: &str, client_id: Option<&str>) -> Result<String, String> {
         self.record((|| {
