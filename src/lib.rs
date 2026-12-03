@@ -157,6 +157,14 @@ impl Kernel {
         self.api.post(message_json).map(|input| input as f64).map_err(js)
     }
 
+    /// Answer the post `ask` with a framed answer's head (`bytes`, UTF-8) whose blob markers name the ids `handedJson`
+    /// lists (EXEC-DIST-16b); answers the input's number.
+    #[wasm_bindgen(js_name = answerFramed)]
+    pub fn answer_framed(&self, ask: f64, status: u16, bytes: &[u8], handed_json: Option<String>) -> Result<f64, JsError> {
+        let head = std::str::from_utf8(bytes).map_err(|e| js(format!("framed head: {e}")))?;
+        self.api.answer_framed(ask as u64, status, head, handed_json.as_deref()).map(|input| input as f64).map_err(js)
+    }
+
     /// Run what was posted, at the monotonic `nowMs`, until every job waits on an answer.
     pub fn run(&self, now_ms: f64) {
         self.pumped(self.api.run(now_ms.max(0.0) as u64));

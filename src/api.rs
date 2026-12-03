@@ -123,6 +123,22 @@ impl KernelApi {
         self.record(self.read_held(message_json, "client message").map(|message| self.port.post(message)))
     }
 
+    /// Answer `ClientOut::Post` `ask` with a framed answer (EXEC-DIST-16b): the transport split the body, kept its blobs
+    /// under the ids `handed_json` lists and renamed the head's markers to them; the head is read here under those ids.
+    pub fn answer_framed(&self, ask: u64, status: u16, head: &str, handed_json: Option<&str>) -> Result<u64, String> {
+        self.record((|| {
+            let handed: Vec<u64> = match handed_json {
+                Some(ids) if !ids.is_empty() => parse(ids, "handed_json")?,
+                _ => Vec::new(),
+            };
+            let answer = {
+                let mut blobs = self.blobs.lock().map_err(|_| "blobs poisoned".to_string())?;
+                orbital_core::blobs::read_with(&mut blobs, &handed, || orbital_core::client::refusal::answer_of_leg(status, head))
+            };
+            Ok(self.port.post_read_answer(ask, answer))
+        })())
+    }
+
     /// Run what was posted, at the host's monotonic `now_ms`, until every job waits on an answer.
     pub fn run(&self, now_ms: u64) {
         self.port.run(now_ms);

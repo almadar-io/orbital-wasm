@@ -1478,3 +1478,59 @@ fn control_a_message_the_port_cannot_read_is_the_error_and_the_last_error() {
     assert_eq!(kernel.last_error(), err);
     assert_eq!(parsed(&kernel.take().unwrap()), json!([]), "control: a refused message causes nothing");
 }
+
+/// Drive `kernel`'s port until it asks nothing more: the register answered as a host that holds circuit state (so a
+/// dispatch posts its stateful leg), each `post` answered by `answer`; every out, in order.
+fn driven(kernel: &KernelApi, answer: impl Fn(&Value)) -> Vec<Value> {
+    let mut outs = Vec::new();
+    for _ in 0..8 {
+        kernel.run(0);
+        let taken = parsed(&kernel.take().unwrap()).as_array().unwrap().clone();
+        if taken.is_empty() {
+            break;
+        }
+        for out in &taken {
+            match out["kind"].as_str().unwrap() {
+                "register" => {
+                    kernel.post(&json!({ "kind": "registered", "answer": { "kind": "answered", "status": 200, "body": r#"{"topology":"stateful"}"# } }).to_string()).unwrap();
+                }
+                "post" => answer(out),
+                _ => {}
+            }
+        }
+        outs.extend(taken);
+    }
+    outs
+}
+
+fn guest_view_program_folded(outs: &[Value]) -> Value {
+    let folded = outs.iter().find(|out| out["kind"] == "folded").unwrap_or_else(|| panic!("a folded out: {outs:?}"));
+    guest_view_program(&json!({ "fold": { "response": folded["response"] } }))
+}
+
+/// P-058 W12, EXEC-DIST-16b on the port: a framed answer's head is read under the blob ids the transport handed, so the
+/// guest view renders the blob by its marker and the stage keeps it.
+#[test]
+fn a_framed_answer_posted_to_the_port_is_read_under_its_handed_blobs() {
+    let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
+    kernel.post(&json!({ "kind": "dispatch", "trait": "GuestSession", "event": "LOAD" }).to_string()).unwrap();
+    let outs = driven(&kernel, |post| {
+        let ask = post["ask"].as_u64().unwrap();
+        kernel.answer_framed(ask, 200, &guest_client_answer(json!({ "$blob": 5 })), Some("[5]")).unwrap();
+    });
+    assert!(!outs.iter().any(|out| out["kind"] == "failed"), "{outs:?}");
+    assert_eq!(guest_view_program_folded(&outs), json!({ "$blob": 5 }));
+    assert_eq!(parsed(&kernel.blobs_released()), json!([]), "the stage's entity holds blob 5");
+}
+
+#[test]
+fn control_a_framed_answer_naming_a_blob_never_handed_fails_its_input() {
+    let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
+    kernel.post(&json!({ "kind": "dispatch", "trait": "GuestSession", "event": "LOAD" }).to_string()).unwrap();
+    let outs = driven(&kernel, |post| {
+        let ask = post["ask"].as_u64().unwrap();
+        kernel.answer_framed(ask, 200, &guest_client_answer(json!({ "$blob": 5 })), None).unwrap();
+    });
+    let failed = outs.iter().find(|out| out["kind"] == "failed").unwrap_or_else(|| panic!("a failed out: {outs:?}"));
+    assert!(failed["message"].as_str().unwrap().contains("never handed"), "{failed}");
+}
