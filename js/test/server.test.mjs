@@ -124,8 +124,10 @@ test('a stateful server refuses carried circuit state outside a delegated leg, a
   assert.equal(carried.response.success, false);
   assert.equal(carried.response.rejections[0].code, 'client-circuit-state-refused');
   const declared = new Server(JSON.stringify({ ...JSON.parse(tickSchema), locales: ['en', 'ar'] }));
-  const locale = JSON.parse(declared.start('Board', JSON.stringify({ event: 'GO', targetTrait: 'Scoped', locale: 'fr' })));
-  assert.equal(locale.response.rejections[0].code, 'locale-not-declared');
+  assert.throws(
+    () => declared.start('Board', JSON.stringify({ event: 'GO', targetTrait: 'Scoped', locale: 'fr' })),
+    (error) => error.code === 'LOCALE_NOT_DECLARED' && error.status === 400,
+  );
 });
 
 test('the messages the program carries are picked by the request locale', async () => {
