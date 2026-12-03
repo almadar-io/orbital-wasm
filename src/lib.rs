@@ -811,24 +811,24 @@ impl Server {
         self.api.live_frame(item_json).map_err(js)
     }
 
-    #[wasm_bindgen(js_name = liveAdmit)]
-    pub fn live_admit(&self, client: &str, item_json: &str) -> Result<bool, JsError> {
-        self.api.live_admit(client, item_json).map_err(js)
+    #[wasm_bindgen(js_name = openLiveStream)]
+    pub fn open_live_stream(&self, client: &str, since: Option<String>) -> Result<f64, JsError> {
+        self.api.open_live_stream(client, since.as_deref()).map(|id| id as f64).map_err(js)
     }
 
-    #[wasm_bindgen(js_name = liveResume)]
-    pub fn live_resume(&self, client: &str, since: Option<String>) -> Result<f64, JsError> {
-        self.api.live_resume(client, since.as_deref()).map(|cursor| cursor as f64).map_err(js)
+    #[wasm_bindgen(js_name = liveStreamNext)]
+    pub fn live_stream_next(&self, id: f64) -> Result<String, JsError> {
+        self.api.live_stream_next(flight_id(id)?).map_err(js)
     }
 
-    #[wasm_bindgen(js_name = liveNext)]
-    pub fn live_next(&self, client: &str, cursor: f64) -> Result<String, JsError> {
-        self.api.live_next(client, flight_id(cursor)?).map_err(js)
+    #[wasm_bindgen(js_name = closeLiveStream)]
+    pub fn close_live_stream(&self, id: f64) -> Result<bool, JsError> {
+        Ok(self.api.close_live_stream(flight_id(id)?))
     }
 
-    #[wasm_bindgen(js_name = liveKept)]
-    pub fn live_kept(&self, client: &str) -> Result<f64, JsError> {
-        self.api.live_kept(client).map(|kept| kept as f64).map_err(js)
+    #[wasm_bindgen(js_name = livePublish)]
+    pub fn live_publish(&self, item_json: &str) -> Result<String, JsError> {
+        self.api.live_publish(item_json).map_err(js)
     }
 
     #[wasm_bindgen(js_name = resolveRows)]

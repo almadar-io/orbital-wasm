@@ -755,23 +755,23 @@ impl ServerApi {
         self.record(orbital_core::runtime::kernel::RuntimeKernel::live_frame_json(item_json))
     }
 
-    /// The cursor of a stream `client` opens after the frame `since` names; the kernel makes the client's window with its session.
-    pub fn live_resume(&self, client: &str, since: Option<&str>) -> Result<u64, String> {
-        self.embedded.kernel().live_resume(client, since).ok_or_else(|| format!("{client}: not a session id"))
+    /// Open a live stream of `client`, resumed after the frame `since` names; answers the stream's id.
+    pub fn open_live_stream(&self, client: &str, since: Option<&str>) -> Result<u64, String> {
+        self.record(self.embedded.open_live_stream(client, since))
     }
 
-    /// Number `item_json` as `client`'s next frame; false when `client` has no window open.
-    pub fn live_admit(&self, client: &str, item_json: &str) -> Result<bool, String> {
-        self.record(self.embedded.kernel().live_admit_json(client, item_json))
+    /// The next frame of live stream `id` as JSON with its `id`, or `null`.
+    pub fn live_stream_next(&self, id: u64) -> Result<String, String> {
+        self.record(self.embedded.live_stream_next(id))
     }
 
-    /// The first frame after `cursor` as `{ n, id, item }` JSON, or `null`.
-    pub fn live_next(&self, client: &str, cursor: u64) -> Result<String, String> {
-        self.record(self.embedded.kernel().live_next_json(client, cursor))
+    pub fn close_live_stream(&self, id: u64) -> bool {
+        self.embedded.close_live_stream(id)
     }
 
-    pub fn live_kept(&self, client: &str) -> Result<usize, String> {
-        Ok(self.embedded.kernel().live_kept(client))
+    /// Publish `item_json` to the clients' live windows; answers the ids of the open live streams with a frame to read.
+    pub fn live_publish(&self, item_json: &str) -> Result<String, String> {
+        self.record(self.embedded.live_publish(item_json))
     }
 
     /// Start a request against `orbital`; a `ServerProgressWire` as JSON.

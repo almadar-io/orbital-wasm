@@ -130,6 +130,26 @@ test('a stateful server refuses carried circuit state outside a delegated leg, a
   );
 });
 
+test('a client live stream reads the kernel-numbered frames, and a reopen naming the last applied frame gets what came after it', () => {
+  const server = new Server(schema);
+  const session = server.openSessionStream('tab-1');
+  const item = (event, client) => server.liveMessageItem('Draft', event, '{}', client);
+  const first = server.openLiveStream('tab-1');
+  assert.deepEqual(JSON.parse(server.livePublish(item('ONE', 'tab-1'))), [first]);
+  assert.deepEqual(JSON.parse(server.livePublish(item('ELSEWHERE', 'tab-2'))), [], 'control: another tab\'s item reaches no stream of this tab');
+  const one = JSON.parse(server.liveStreamNext(first));
+  assert.equal(one.event, 'ONE');
+  assert.match(one.id, /-1$/);
+  assert.equal(JSON.parse(server.liveStreamNext(first)), null);
+  assert.equal(server.closeLiveStream(first), true);
+  assert.deepEqual(JSON.parse(server.livePublish(item('TWO', 'tab-1'))), [], 'no stream is open, the window keeps the frame');
+  const again = server.openLiveStream('tab-1', one.id);
+  assert.equal(JSON.parse(server.liveStreamNext(again)).event, 'TWO');
+  assert.equal(JSON.parse(server.liveStreamNext(again)), null, 'the applied frame is not sent again');
+  server.closeLiveStream(again);
+  server.closeSessionStream(session);
+});
+
 test('the messages the program carries are picked by the request locale', async () => {
   const server = new Server(JSON.stringify({ ...JSON.parse(tickSchema), locales: ['en', 'ar'], messages: { en: { k: 'Hello' }, ar: { k: 'مرحبا' } } }));
   server.mountClient('tab-1', 'Board', '["Scoped"]');
