@@ -441,7 +441,7 @@ impl KernelApi {
     pub fn session_theme(&self) -> Option<String> {
         self.embedded()
             .kernel()
-            .host_turn(None)
+            .program_turn()
             .session_theme()
             .map(|key| key.to_string())
     }
@@ -452,7 +452,7 @@ impl KernelApi {
     }
 
     pub fn session_locale(&self) -> Option<String> {
-        self.embedded().kernel().host_turn(None).session_locale().map(|code| code.to_string())
+        self.embedded().kernel().program_turn().session_locale().map(|code| code.to_string())
     }
 
     pub fn trait_config(&self, trait_name: &str) -> Result<String, String> {
