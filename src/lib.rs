@@ -618,8 +618,9 @@ impl Server {
 }
 
 /// Answer the held `gpu/` ask `ticket` with the installed answerer. A deferring ask under a route runs in the
-/// background and answers `serviceDeferred`; its completion is held in the server and handed to `on_completion` as
-/// `{ orbital?, traitName, entityId?, event, heldPayload }`, or `null` when the outcome takes no declared route. Any other ask answers `gpuHeld` with the ticket its
+/// background and answers `serviceDeferred`; its completion's payload is held in the server and the request the kernel
+/// builds for it (naming `heldPayload`, for the tab that asked) is handed to `on_completion` as `{ orbital, request }`,
+/// or `null` when the outcome takes no declared route. Any other ask answers `gpuHeld` with the ticket its
 /// outcome is held under.
 async fn answer_held(
     api: std::rc::Rc<ServerApi>,
@@ -637,13 +638,13 @@ async fn answer_held(
     if ask.op.defers_completion() && ask.key.is_some() && ask.site.is_some() {
         wasm_bindgen_futures::spawn_local(async move {
             let outcome = gpu.answer_async(ask.op, &ask.args).await;
-            let done = api.embedded().gpu_completion(&ask, outcome);
+            let done = api.embedded().gpu_completion_request(&ask, outcome);
             let delivered = orbital_core::js_readable::to_js_readable_json(&done)
                 .map_err(|e| JsValue::from_str(&e))
                 .and_then(|json| on_completion.call1(&JsValue::NULL, &JsValue::from_str(&json)));
             if let Err(error) = delivered {
-                if let Some(done) = &done {
-                    api.embedded().drop_held_payload(done.held_payload);
+                if let Some(held) = done.as_ref().and_then(|done| done.request.held_payload) {
+                    api.embedded().drop_held_payload(held);
                 }
                 console_error(&format!("{}: the completion could not be delivered: {error:?}", ask.op.name()));
             }
@@ -901,6 +902,11 @@ impl Server {
     #[wasm_bindgen(js_name = bootRequests)]
     pub fn boot_requests(&self, side: &str) -> Result<String, JsError> {
         self.api.boot_requests(side).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = completionRequest)]
+    pub fn completion_request(&self, completion_json: &str) -> Result<String, JsError> {
+        self.api.completion_request(completion_json).map_err(js)
     }
 
     #[wasm_bindgen(js_name = browserRuns)]
@@ -1302,22 +1308,6 @@ pub fn os_stream_ops() -> Result<String, JsError> {
     api::os_stream_ops().map_err(js)
 }
 
-/// The `{ event, payload }` a deferred keyed `os/` call's outcome (`Settled`) fires on its call site, or `null`.
-#[wasm_bindgen(js_name = osCompletionEvent)]
-pub fn os_completion_event(
-    site_json: &str,
-    key: &str,
-    outcome_json: &str,
-) -> Result<String, JsError> {
-    api::os_completion_event(site_json, key, outcome_json).map_err(js)
-}
-
-/// The `{ event, payload }` a deferred keyed `call-service` outcome fires on its call site, with the program's key, or `null`.
-#[wasm_bindgen(js_name = callCompletionEvent)]
-pub fn call_completion_event(site_json: &str, key: Option<String>, outcome_json: &str) -> Result<String, JsError> {
-    api::call_completion_event(site_json, key, outcome_json).map_err(js)
-}
-
 #[wasm_bindgen(js_name = isPublicAddress)]
 pub fn is_public_address(ip: &str) -> Result<bool, JsError> {
     ip.parse()
@@ -1420,17 +1410,6 @@ pub fn check_mutation_access(
 #[wasm_bindgen(js_name = resolveRowBinding)]
 pub fn resolve_row_binding(term: &str, bindings_json: &str) -> Result<String, JsError> {
     api::resolve_row_binding(term, bindings_json).map_err(js)
-}
-
-#[wasm_bindgen(js_name = substrateCompletionEvent)]
-pub fn substrate_completion_event(
-    site_json: &str,
-    key: &str,
-    op: &str,
-    args_json: &str,
-    outcome_json: &str,
-) -> Result<String, JsError> {
-    api::substrate_completion_event(site_json, key, op, args_json, outcome_json).map_err(js)
 }
 
 pub use orbital_core::embed::memory::MemoryStoreApi;

@@ -916,6 +916,12 @@ impl ServerApi {
         }))
     }
 
+    /// The request a deferred keyed ask's outcome starts (`CompletionWire` in), built by the kernel for the tab that
+    /// asked (EXEC-QUEUE-10): `{ orbital, request }` or `null` when its call site routes nothing for it.
+    pub fn completion_request(&self, completion_json: &str) -> Result<String, String> {
+        self.record(self.embedded.completion_request_json(completion_json))
+    }
+
     /// The payload a deferred completion's push carries to the browser (EXEC-QUEUE-10), as JSON.
     pub fn browser_completion_payload(&self, trait_name: &str, payload_json: &str) -> Result<String, String> {
         self.record(
@@ -1187,21 +1193,6 @@ pub fn os_stream_ops() -> Result<String, String> {
     orbital_core::embed::os_stream_ops_json()
 }
 
-/// The `{ event, payload }` a deferred keyed `os/` call's outcome (`Settled`) fires on its call site, or `null`.
-pub fn os_completion_event(
-    site_json: &str,
-    key: &str,
-    outcome_json: &str,
-) -> Result<String, String> {
-    orbital_core::embed::os_completion_event_json(site_json, key, outcome_json)
-}
-
-/// The `{ event, payload }` a deferred keyed `call-service` outcome (`{ ok }`, `{ error }` or `{ cancelled: true }`) fires on its
-/// call site, its payload carrying the program's key, or `null`.
-pub fn call_completion_event(site_json: &str, key: Option<String>, outcome_json: &str) -> Result<String, String> {
-    orbital_core::embed::call_completion_event_json(site_json, key.as_deref(), outcome_json)
-}
-
 pub fn expand_fx_layer(
     layer_json: &str,
     epoch_now_ms: f64,
@@ -1292,23 +1283,10 @@ pub fn route_params(pattern: &str, route: &str) -> Result<String, String> {
 /// The event a client host's `outcome_json` (`{ ok } | { error, kind } | { unprovided }`) fires on the ask's `completion_json`
 /// route, as `{ trait, entityId?, event, payload }`; `null` when the ask declared no route for that outcome.
 pub fn host_ask_route(completion_json: &str, outcome_json: &str) -> Result<Option<String>, String> {
-    let completion: orbital_core::HostAskCompletion = parse(completion_json, "completion_json")?;
-    let outcome: orbital_core::client::client_core::HostAskOutcome = parse(outcome_json, "outcome_json")?;
-    let Some((event, payload)) = orbital_core::client::client_core::host_ask_route(&completion, &outcome) else {
-        return Ok(None);
-    };
-    let route = HostAskRouteWire { trait_name: completion.trait_name, entity_id: completion.entity_id, event, payload };
-    to_json(&route).map(Some)
-}
-
-#[derive(Serialize)]
-struct HostAskRouteWire {
-    #[serde(rename = "trait")]
-    trait_name: String,
-    #[serde(rename = "entityId", skip_serializing_if = "Option::is_none")]
-    entity_id: Option<String>,
-    event: String,
-    payload: orbital_core::Value,
+    match orbital_core::client::client_core::host_ask_route_json(completion_json, outcome_json)? {
+        Some(route) => to_json(&route).map(Some),
+        None => Ok(None),
+    }
 }
 
 /// The declared locale `path` renders under: the one its first segment names, else the viewer's when declared, else the
@@ -1365,18 +1343,3 @@ pub fn trace_effects(context_json: &str, effects_json: &str) -> Result<String, S
     orbital_core::embed::eval_wire::trace_effects_json(context_json, effects_json)
 }
 
-pub fn substrate_completion_event(
-    site_json: &str,
-    key: &str,
-    op: &str,
-    args_json: &str,
-    outcome_json: &str,
-) -> Result<String, String> {
-    orbital_core::embed::substrate_completion_event_json(
-        site_json,
-        key,
-        op,
-        args_json,
-        outcome_json,
-    )
-}
