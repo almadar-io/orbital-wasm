@@ -811,8 +811,8 @@ impl ServerApi {
         self.record(self.embedded.start_json(orbital, request_json))
     }
 
-    /// [`Self::start`] for a caller the request does not describe: `input` admits only a declared external input, `wire` is a browser's request, `client` came through a client's door (G-CROSS-959).
-    pub fn start_as(&self, orbital: &str, request_json: &str, input: bool, wire: bool, client: bool) -> Result<String, ServerRefusal> {
+    /// [`Self::start`] for a caller the request does not describe: `input` admits only a declared external input, `wire` is a browser's request, `client` is the door's stated `client` option, absent when it states none (G-CROSS-959).
+    pub fn start_as(&self, orbital: &str, request_json: &str, input: bool, wire: bool, client: Option<bool>) -> Result<String, ServerRefusal> {
         self.record(self.embedded.start_json_as(orbital, request_json, RequestCaller { wire, input, client }))
     }
 
