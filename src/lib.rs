@@ -71,6 +71,14 @@ fn js(error: impl std::fmt::Display) -> JsError {
     JsError::new(&error.to_string())
 }
 
+/// A server refusal as a JS `Error` in the kernel's one wording, carrying its `code` and `status`.
+fn refusal_js(refusal: orbital_core::embed::ServerRefusal) -> JsValue {
+    let error = js_sys::Error::new(&refusal.to_string());
+    let _ = js_sys::Reflect::set(&error, &JsValue::from_str("code"), &JsValue::from_str(refusal.code));
+    let _ = js_sys::Reflect::set(&error, &JsValue::from_str("status"), &JsValue::from_f64(f64::from(refusal.status)));
+    error.into()
+}
+
 #[wasm_bindgen]
 pub struct Kernel {
     api: std::rc::Rc<KernelApi>,
@@ -144,6 +152,29 @@ impl Kernel {
             .map_err(js)
     }
 
+    /// Post one `ClientIn` (JSON) into the client port; answers the input's number, which every `ClientOut` it causes carries.
+    pub fn post(&self, message_json: &str) -> Result<f64, JsError> {
+        self.api.post(message_json).map(|input| input as f64).map_err(js)
+    }
+
+    /// Answer the post `ask` with a framed answer's head (`bytes`, UTF-8) whose blob markers name the ids `handedJson`
+    /// lists (EXEC-DIST-16b); answers the input's number.
+    #[wasm_bindgen(js_name = answerFramed)]
+    pub fn answer_framed(&self, ask: f64, status: u16, bytes: &[u8], handed_json: Option<String>) -> Result<f64, JsError> {
+        let head = std::str::from_utf8(bytes).map_err(|e| js(format!("framed head: {e}")))?;
+        self.api.answer_framed(ask as u64, status, head, handed_json.as_deref()).map(|input| input as f64).map_err(js)
+    }
+
+    /// Run what was posted, at the monotonic `nowMs`, until every job waits on an answer.
+    pub fn run(&self, now_ms: f64) {
+        self.pumped(self.api.run(now_ms.max(0.0) as u64));
+    }
+
+    /// Everything the port asks of the host now: a JSON array of `ClientOut`.
+    pub fn take(&self) -> Result<String, JsError> {
+        self.api.take().map_err(js)
+    }
+
     /// Load a lazy page's resolved program into this kernel, so the page runs in its program's one kernel (EXEC-LOAD-2).
     #[wasm_bindgen(js_name = registerLazy)]
     pub fn register_lazy(&self, resolved_schema_json: &[u8]) -> Result<(), JsError> {
@@ -208,13 +239,11 @@ impl Kernel {
         &self,
         response_json: &str,
         already_delivered_json: Option<String>,
-        base_json: Option<String>,
     ) -> Result<String, JsError> {
         self.pumped(self.api
             .apply_server_response(
                 response_json,
                 already_delivered_json.as_deref(),
-                base_json.as_deref(),
             )
             .map_err(js))
     }
@@ -230,7 +259,6 @@ impl Kernel {
         flight: f64,
         response_json: &[u8],
         already_delivered_json: Option<String>,
-        base_json: Option<String>,
         blobs_json: Option<String>,
     ) -> Result<String, JsError> {
         self.pumped(self.api
@@ -238,7 +266,6 @@ impl Kernel {
                 flight as u64,
                 std::str::from_utf8(response_json).map_err(|e| format!("response_json: {e}")).map_err(js)?,
                 already_delivered_json.as_deref(),
-                base_json.as_deref(),
                 blobs_json.as_deref(),
             )
             .map_err(js))
@@ -289,33 +316,39 @@ impl Kernel {
         self.api.frames_since(since as u64).map_err(js)
     }
 
+    #[wasm_bindgen(js_name = framesResync)]
+    pub fn frames_resync(&self) -> Result<Option<String>, JsError> {
+        self.api.frames_resync().map_err(js)
+    }
+
     #[wasm_bindgen(js_name = statefulLeg)]
     pub fn stateful_leg(&self, leg_json: &str) -> Result<String, JsError> {
         self.api.stateful_leg(leg_json).map_err(js)
     }
 
-    #[wasm_bindgen(js_name = reseedLeg)]
-    pub fn reseed_leg(
-        &self,
-        seeds_json: &str,
-        entity_id: Option<String>,
-    ) -> Result<String, JsError> {
-        self.api
-            .reseed_leg(seeds_json, entity_id.as_deref())
-            .map_err(js)
+    #[wasm_bindgen(js_name = declareTopology)]
+    pub fn declare_topology(&self, register_answer_json: &str) -> Result<(), JsError> {
+        self.api.declare_topology(register_answer_json).map_err(js)
     }
 
-    /// `undefined` when the leg carried no rows to fold against.
-    #[wasm_bindgen(js_name = foldBase)]
-    pub fn fold_base(
-        &self,
-        carried_json: Option<String>,
-        seeded_json: &str,
-        entity_id: Option<String>,
-    ) -> Result<Option<String>, JsError> {
-        self.api
-            .fold_base(carried_json.as_deref(), seeded_json, entity_id.as_deref())
-            .map_err(js)
+    #[wasm_bindgen(js_name = planDispatch)]
+    pub fn plan_dispatch(&self, dispatch_wire_json: &str) -> Result<String, JsError> {
+        self.api.plan_dispatch(dispatch_wire_json).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = mountLegs)]
+    pub fn mount_legs(&self, legs_json: &str, stateful_legs_json: &str) -> Result<String, JsError> {
+        self.api.mount_legs(legs_json, stateful_legs_json).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = planReseed)]
+    pub fn plan_reseed(&self, session_held_json: &str) -> Result<String, JsError> {
+        self.api.plan_reseed(session_held_json).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = resyncLeg)]
+    pub fn resync_leg(&self, session: &str, since: f64) -> Result<String, JsError> {
+        self.api.resync_leg(session, since as u64).map_err(js)
     }
 
     #[wasm_bindgen(js_name = dispatchMount)]
@@ -585,8 +618,9 @@ impl Server {
 }
 
 /// Answer the held `gpu/` ask `ticket` with the installed answerer. A deferring ask under a route runs in the
-/// background and answers `serviceDeferred`; its completion is held in the server and handed to `on_completion` as
-/// `{ orbital?, traitName, entityId?, event, heldPayload }`, or `null` when the outcome takes no declared route. Any other ask answers `gpuHeld` with the ticket its
+/// background and answers `serviceDeferred`; its completion's payload is held in the server and the request the kernel
+/// builds for it (naming `heldPayload`, for the tab that asked) is handed to `on_completion` as `{ orbital, request }`,
+/// or `null` when the outcome takes no declared route. Any other ask answers `gpuHeld` with the ticket its
 /// outcome is held under.
 async fn answer_held(
     api: std::rc::Rc<ServerApi>,
@@ -604,13 +638,13 @@ async fn answer_held(
     if ask.op.defers_completion() && ask.key.is_some() && ask.site.is_some() {
         wasm_bindgen_futures::spawn_local(async move {
             let outcome = gpu.answer_async(ask.op, &ask.args).await;
-            let done = api.embedded().gpu_completion(&ask, outcome);
+            let done = api.embedded().gpu_completion_request(&ask, outcome);
             let delivered = orbital_core::js_readable::to_js_readable_json(&done)
                 .map_err(|e| JsValue::from_str(&e))
                 .and_then(|json| on_completion.call1(&JsValue::NULL, &JsValue::from_str(&json)));
             if let Err(error) = delivered {
-                if let Some(done) = &done {
-                    api.embedded().drop_held_payload(done.held_payload);
+                if let Some(held) = done.as_ref().and_then(|done| done.request.held_payload) {
+                    api.embedded().drop_held_payload(held);
                 }
                 console_error(&format!("{}: the completion could not be delivered: {error:?}", ask.op.name()));
             }
@@ -620,6 +654,11 @@ async fn answer_held(
     let outcome = gpu.answer_async(ask.op, &ask.args).await;
     IoAnswerWire::GpuHeld { ticket: api.embedded().hold_gpu_answer(outcome) }
 }
+
+struct BrowserWake(js_sys::Function);
+
+// SAFETY: a wasm kernel runs on one thread; the wake never leaves it.
+unsafe impl Send for BrowserWake {}
 
 fn flight_id(flight: f64) -> Result<u64, JsError> {
     if flight.is_finite()
@@ -723,30 +762,30 @@ impl Server {
         self.api.tls_complete(key, outcome_json).map_err(js)
     }
 
-    pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, JsError> {
-        self.api.start(orbital, request_json).map_err(js)
+    pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, JsValue> {
+        self.api.start(orbital, request_json).map_err(refusal_js)
     }
 
-    /// A client's request (an events route): only an event the client side can produce or a declared input (G-CROSS-959).
-    #[wasm_bindgen(js_name = startClient)]
-    pub fn start_client(&self, orbital: &str, request_json: &str) -> Result<String, JsError> {
-        self.api.start_client(orbital, request_json).map_err(js)
+    /// [`Self::start`] as a caller the request does not describe: `input` admits only a declared external input of its trait, `wire` is a browser's request, `client` is the door's stated `client` option, absent when it states none (G-CROSS-959).
+    #[wasm_bindgen(js_name = startAs)]
+    pub fn start_as(&self, orbital: &str, request_json: &str, input: bool, wire: bool, client: Option<bool>) -> Result<String, JsValue> {
+        self.api.start_as(orbital, request_json, input, wire, client).map_err(refusal_js)
     }
 
-    pub fn resume(&self, flight: f64, replies_json: &str) -> Result<String, JsError> {
+    pub fn resume(&self, flight: f64, replies_json: &str) -> Result<String, JsValue> {
         self.api
             .resume(flight_id(flight)?, replies_json)
-            .map_err(js)
+            .map_err(refusal_js)
     }
 
     /// The oldest queued request, started now the lane is free (`NextWire` JSON), or `null`.
-    pub fn next(&self) -> Result<String, JsError> {
-        self.api.next().map_err(js)
+    pub fn next(&self) -> Result<String, JsValue> {
+        self.api.next().map_err(refusal_js)
     }
 
-    #[wasm_bindgen(js_name = holdsLane)]
-    pub fn holds_lane(&self, flight: f64) -> Result<bool, JsError> {
-        Ok(self.api.holds_lane(flight_id(flight)?))
+    #[wasm_bindgen(js_name = holdsProcess)]
+    pub fn holds_process(&self, flight: f64) -> Result<bool, JsError> {
+        Ok(self.api.holds_process(flight_id(flight)?))
     }
 
     /// A live stream of `client`'s session opened (EXEC-DIST-9); the id closes it.
@@ -776,22 +815,74 @@ impl Server {
         self.api.dispatch_stream().map_err(js)
     }
 
+    #[wasm_bindgen(js_name = liveItems)]
+    pub fn live_items(&self, response_json: &str, client_id: Option<String>) -> Result<String, JsError> {
+        self.api.live_items(response_json, client_id.as_deref()).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = liveMessageItem)]
+    pub fn live_message_item(&self, trait_name: &str, event: &str, payload_json: &str, client_id: Option<String>) -> Result<String, JsError> {
+        self.api.live_message_item(trait_name, event, payload_json, client_id.as_deref()).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = liveItemsCompletion)]
+    pub fn live_items_completion(&self, ran_json: &str, response_json: &str, client_id: Option<String>) -> Result<String, JsError> {
+        self.api.live_items_completion(ran_json, response_json, client_id.as_deref()).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = liveFrame)]
+    pub fn live_frame(&self, item_json: &str) -> Result<String, JsError> {
+        self.api.live_frame(item_json).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = openLiveStream)]
+    pub fn open_live_stream(&self, client: &str, since: Option<String>) -> Result<f64, JsError> {
+        self.api.open_live_stream(client, since.as_deref()).map(|id| id as f64).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = liveStreamNext)]
+    pub fn live_stream_next(&self, id: f64) -> Result<String, JsError> {
+        self.api.live_stream_next(flight_id(id)?).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = closeLiveStream)]
+    pub fn close_live_stream(&self, id: f64) -> Result<bool, JsError> {
+        Ok(self.api.close_live_stream(flight_id(id)?))
+    }
+
+    #[wasm_bindgen(js_name = livePublish)]
+    pub fn live_publish(&self, item_json: &str) -> Result<String, JsError> {
+        self.api.live_publish(item_json).map_err(js)
+    }
+
     #[wasm_bindgen(js_name = resolveRows)]
     pub fn resolve_rows(
         &self,
         ref_json: &str,
         client_id: Option<String>,
-    ) -> Result<String, JsError> {
+    ) -> Result<String, JsValue> {
         self.api
             .resolve_rows(ref_json, client_id.as_deref())
-            .map_err(js)
+            .map_err(refusal_js)
     }
 
     #[wasm_bindgen(js_name = resumeResolve)]
-    pub fn resume_resolve(&self, flight: f64, replies_json: &str) -> Result<String, JsError> {
+    pub fn resume_resolve(&self, flight: f64, replies_json: &str) -> Result<String, JsValue> {
         self.api
             .resume_resolve(flight_id(flight)?, replies_json)
-            .map_err(js)
+            .map_err(refusal_js)
+    }
+
+    /// `on_ready()` once resolve `flight`, which awaited no host request, has the reply it is parked on (the kernel's wake).
+    #[wasm_bindgen(js_name = resolveReady)]
+    pub fn resolve_ready(&self, flight: f64, on_ready: js_sys::Function) -> Result<bool, JsValue> {
+        let wake = BrowserWake(on_ready);
+        Ok(self.api.when_resolve_ready(
+            flight_id(flight)?,
+            Box::new(move || {
+                let _ = wake.0.call0(&JsValue::NULL);
+            }),
+        ))
     }
 
     pub fn abandon(&self, flight: f64) -> Result<bool, JsError> {
@@ -808,9 +899,14 @@ impl Server {
         self.api.get_state(trait_name, entity_id.as_deref())
     }
 
-    #[wasm_bindgen(js_name = bootMounts)]
-    pub fn boot_mounts(&self, side: &str) -> Result<String, JsError> {
-        self.api.boot_mounts(side).map_err(js)
+    #[wasm_bindgen(js_name = bootRequests)]
+    pub fn boot_requests(&self, side: &str) -> Result<String, JsError> {
+        self.api.boot_requests(side).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = completionRequest)]
+    pub fn completion_request(&self, completion_json: &str) -> Result<String, JsError> {
+        self.api.completion_request(completion_json).map_err(js)
     }
 
     #[wasm_bindgen(js_name = browserRuns)]
@@ -905,8 +1001,8 @@ impl Server {
     }
 
     #[wasm_bindgen(js_name = relayTick)]
-    pub fn relay_tick(&self, orbital: &str, request_json: &str) -> Result<String, JsError> {
-        self.api.relay_tick(orbital, request_json).map_err(js)
+    pub fn relay_tick(&self, orbital: &str, request_json: &str, now_ms: f64) -> Result<bool, JsError> {
+        self.api.relay_tick(orbital, request_json, now_ms.max(0.0) as u64).map_err(js)
     }
 
     #[wasm_bindgen(js_name = setTickRelayInterval)]
@@ -915,14 +1011,14 @@ impl Server {
             .set_tick_relay_interval(interval_ms.max(0.0) as u64);
     }
 
-    #[wasm_bindgen(js_name = flushTickRelay)]
-    pub fn flush_tick_relay(&self) -> Result<String, JsError> {
-        self.api.flush_tick_relay().map_err(js)
+    #[wasm_bindgen(js_name = wake)]
+    pub fn wake(&self, now_ms: f64) -> Result<String, JsError> {
+        self.api.wake(now_ms.max(0.0) as u64).map_err(js)
     }
 
-    #[wasm_bindgen(js_name = tickPass)]
-    pub fn tick_pass(&self, now_ms: f64) -> Result<String, JsError> {
-        self.api.tick_pass(now_ms.max(0.0) as u64).map_err(js)
+    #[wasm_bindgen(js_name = nextWakeInMs)]
+    pub fn next_wake_in_ms(&self, now_ms: f64) -> Option<f64> {
+        self.api.next_wake_in_ms(now_ms.max(0.0) as u64).map(|ms| ms as f64)
     }
 
     #[wasm_bindgen(js_name = setStateful)]
@@ -1188,6 +1284,12 @@ pub fn tab_url_matches(pattern: &str, url: &str) -> bool {
     api::tab_url_matches(pattern, url)
 }
 
+/// What a host's refused answer means to a client (`RefusalWire` JSON), from its HTTP `status` and `body`.
+#[wasm_bindgen(js_name = refusalOfAnswer)]
+pub fn refusal_of_answer(status: u16, body: &str) -> Result<String, JsError> {
+    api::refusal_of_answer(status, body).map_err(js)
+}
+
 /// One `ContractQuery` (as JSON) answered for a host with no registered program, as JSON.
 #[wasm_bindgen(js_name = contractQueryWithoutProgram)]
 pub fn contract_query_without_program(query_json: &str) -> Result<String, JsError> {
@@ -1204,22 +1306,6 @@ pub fn os_deferring_ops() -> Result<String, JsError> {
 #[wasm_bindgen(js_name = osStreamOps)]
 pub fn os_stream_ops() -> Result<String, JsError> {
     api::os_stream_ops().map_err(js)
-}
-
-/// The `{ event, payload }` a deferred keyed `os/` call's outcome (`Settled`) fires on its call site, or `null`.
-#[wasm_bindgen(js_name = osCompletionEvent)]
-pub fn os_completion_event(
-    site_json: &str,
-    key: &str,
-    outcome_json: &str,
-) -> Result<String, JsError> {
-    api::os_completion_event(site_json, key, outcome_json).map_err(js)
-}
-
-/// The `{ event, payload }` a deferred keyed `call-service` outcome fires on its call site, with the program's key, or `null`.
-#[wasm_bindgen(js_name = callCompletionEvent)]
-pub fn call_completion_event(site_json: &str, key: Option<String>, outcome_json: &str) -> Result<String, JsError> {
-    api::call_completion_event(site_json, key, outcome_json).map_err(js)
 }
 
 #[wasm_bindgen(js_name = isPublicAddress)]
@@ -1262,6 +1348,27 @@ pub fn trace_effects(context_json: &str, effects_json: &str) -> Result<String, J
 }
 
 /// A listen route's `with` mapping applied to the source payload (the mapped payload as JSON).
+#[wasm_bindgen(js_name = bestPathMatch)]
+pub fn best_path_match(route: &str, patterns_json: &str) -> Result<Option<String>, JsError> {
+    api::best_path_match(route, patterns_json).map_err(js)
+}
+
+#[wasm_bindgen(js_name = routeParams)]
+pub fn route_params(pattern: &str, route: &str) -> Result<String, JsError> {
+    api::route_params(pattern, route).map_err(js)
+}
+
+/// The route event a client host's outcome fires: `{ trait, entityId?, event, payload }` as JSON, `undefined` when none.
+#[wasm_bindgen(js_name = hostAskRoute)]
+pub fn host_ask_route(completion_json: &str, outcome_json: &str) -> Result<Option<String>, JsError> {
+    api::host_ask_route(completion_json, outcome_json).map_err(js)
+}
+
+#[wasm_bindgen(js_name = localeOfPath)]
+pub fn locale_of_path(path: &str, locales_json: &str, viewer: Option<String>) -> Result<Option<String>, JsError> {
+    api::locale_of_path(path, locales_json, viewer).map_err(js)
+}
+
 #[wasm_bindgen(js_name = mapListenPayload)]
 pub fn map_listen_payload(mapping_json: &str, payload_json: &str) -> Result<String, JsError> {
     api::map_listen_payload(mapping_json, payload_json).map_err(js)
@@ -1303,17 +1410,6 @@ pub fn check_mutation_access(
 #[wasm_bindgen(js_name = resolveRowBinding)]
 pub fn resolve_row_binding(term: &str, bindings_json: &str) -> Result<String, JsError> {
     api::resolve_row_binding(term, bindings_json).map_err(js)
-}
-
-#[wasm_bindgen(js_name = substrateCompletionEvent)]
-pub fn substrate_completion_event(
-    site_json: &str,
-    key: &str,
-    op: &str,
-    args_json: &str,
-    outcome_json: &str,
-) -> Result<String, JsError> {
-    api::substrate_completion_event(site_json, key, op, args_json, outcome_json).map_err(js)
 }
 
 pub use orbital_core::embed::memory::MemoryStoreApi;

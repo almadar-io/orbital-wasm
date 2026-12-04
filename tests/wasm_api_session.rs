@@ -40,7 +40,6 @@ fn step(kernel: &KernelApi, step: &Value) -> Value {
         "apply" => reported(kernel.apply_server_response(
             &text("response"),
             Some(&text("alreadyDelivered")),
-            None,
         )),
         "restore" => reported(kernel.restore(s("trait"), entity, &text("snapshot"))),
         "tick" => reported(kernel.tick(s("trait"), s("tick"), entity)),
@@ -942,11 +941,11 @@ fn an_answer_ahead_of_an_older_flight_is_queued_and_folded_by_next_fold_once_tha
     let first = flight_of(&kernel, "INIT");
     let second = flight_of(&kernel, "INIT");
     assert!(first < second);
-    let queued = parsed(&kernel.fold_in_order(second, ANSWER, None, None, None).unwrap());
+    let queued = parsed(&kernel.fold_in_order(second, ANSWER, None, None).unwrap());
     assert_eq!(queued["status"], "queued");
     assert!(kernel.next_fold().unwrap().is_none());
     assert_eq!(
-        parsed(&kernel.fold_in_order(first, ANSWER, None, None, None).unwrap())["status"],
+        parsed(&kernel.fold_in_order(first, ANSWER, None, None).unwrap())["status"],
         "applied"
     );
     assert!(kernel.end_flight(first));
@@ -966,11 +965,11 @@ fn control_answers_in_dispatch_order_fold_at_once_and_an_unknown_flight_is_an_er
     let kernel = ordered_kernel();
     let first = flight_of(&kernel, "INIT");
     assert_eq!(
-        parsed(&kernel.fold_in_order(first, ANSWER, None, None, None).unwrap())["status"],
+        parsed(&kernel.fold_in_order(first, ANSWER, None, None).unwrap())["status"],
         "applied"
     );
     assert!(kernel
-        .fold_in_order(first + 100, ANSWER, None, None, None)
+        .fold_in_order(first + 100, ANSWER, None, None)
         .is_err());
     assert!(!kernel.end_flight(first + 100));
 }
@@ -1170,7 +1169,7 @@ fn fx_projector_api_matches_canvas() {
 fn viewer_program() -> String {
     let mut schema = read_json(&embed_dir().join("resolved/entity-rerender.json"));
     let orbital = &mut schema["orbitals"][0];
-    orbital["entity"]["fields"].as_array_mut().unwrap().push(json!({ "name": "program", "type": "object", "nullable": true }));
+    orbital["entity"]["fields"].as_array_mut().unwrap().push(json!({ "name": "program", "type": "object", "nullable": true, "properties": { "name": { "type": "string" }, "traits": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" } } } } } }));
     orbital["traits"].as_array_mut().unwrap().push(json!({
         "dispatch": "client",
         "effectRow": [{ "kind": "render-ui", "resource": "main" }, { "kind": "set", "resource": "@entity.program" }],
@@ -1246,17 +1245,46 @@ fn held_leaf(answer: &Value) -> Value {
     root["program"].clone()
 }
 
+/// Whether `answer`'s Viewer render names the held program by reference and restates none of it: the program leaf is
+/// `{ "$held": crm }`, or the whole render repeats one the host was handed (`{ "$held": n }` with no value; the kernel
+/// shares an unchanged render with the slot's last one, EXEC-RENDER-9) that held it.
+fn names_held_program(answer: &Value, crm: u64, handed: &std::collections::HashSet<u64>) -> bool {
+    let effects = answer["response"]["clientEffectsByTrait"].as_array().expect("client effects");
+    let render = effects.iter().find(|e| e["traitName"] == "Viewer" && e["effect"][0] == "render-ui").expect("Viewer render");
+    let root = &render["effect"][2];
+    match (root.get("$held").and_then(Value::as_u64), root.get("value")) {
+        (Some(id), None) => handed.contains(&id),
+        (Some(_), Some(value)) => value["program"] == json!({ "$held": crm }),
+        (None, _) => root["program"] == json!({ "$held": crm }),
+    }
+}
+
+/// Every held id `answer` hands with its value: what the host holds from it on.
+fn handed_ids(node: &Value, into: &mut std::collections::HashSet<u64>) {
+    if let (Some(id), Some(_)) = (node.get("$held").and_then(Value::as_u64), node.get("value")) {
+        into.insert(id);
+    }
+    match node {
+        Value::Array(items) => items.iter().for_each(|item| handed_ids(item, into)),
+        Value::Object(fields) => fields.values().for_each(|field| handed_ids(field, into)),
+        _ => {}
+    }
+}
+
 #[test]
 fn a_render_repeats_a_held_program_by_reference_and_releases_it_when_the_row_lets_go() {
     let kernel = KernelApi::new(&viewer_program(), "c").unwrap();
     let program = json!({ "name": "crm", "traits": [{ "name": "Deals" }, { "name": "Contacts" }] });
     let mut host = HeldHost::default();
+    let mut handed = std::collections::HashSet::new();
     let text = kernel.dispatch("Viewer", None, "LOAD", Some(&json!({ "program": program }).to_string())).unwrap();
     let crm = held_id(&held_leaf(&parsed(&text)));
+    handed_ids(&parsed(&text), &mut handed);
     assert_eq!(rendered_program(&host.read(&text)), program);
     for _ in 0..2 {
         let text = kernel.dispatch("Viewer", None, "SHOW", None).unwrap();
-        assert_eq!(held_leaf(&parsed(&text)), json!({ "$held": crm }));
+        assert!(names_held_program(&parsed(&text), crm, &handed), "the repeat restates the program: {text}");
+        handed_ids(&parsed(&text), &mut handed);
         assert_eq!(rendered_program(&host.read(&text)), program);
     }
     assert!(!parsed(&kernel.held_released()).as_array().unwrap().contains(&json!(crm)));
@@ -1344,13 +1372,13 @@ fn guest_view_program(answer: &Value) -> Value {
 fn a_folded_blob_is_stored_and_rendered_by_its_marker_and_released_when_replaced() {
     let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
     let flight = kernel.open_flight();
-    let folded = parsed(&kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, None, Some("[5]")).unwrap());
+    let folded = parsed(&kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, Some("[5]")).unwrap());
     assert_eq!(folded["status"], "applied", "{folded}");
     assert_eq!(guest_view_program(&folded), json!({ "$blob": 5 }));
     kernel.end_flight(flight);
     assert_eq!(parsed(&kernel.blobs_released()), json!([]), "the stage's entity holds blob 5");
     let flight = kernel.open_flight();
-    let folded = parsed(&kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 6 })), None, None, Some("[6, 7]")).unwrap());
+    let folded = parsed(&kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 6 })), None, Some("[6, 7]")).unwrap());
     assert_eq!(guest_view_program(&folded), json!({ "$blob": 6 }));
     kernel.end_flight(flight);
     let released = parsed(&kernel.blobs_released());
@@ -1363,7 +1391,7 @@ fn a_folded_blob_is_stored_and_rendered_by_its_marker_and_released_when_replaced
 fn a_fold_naming_a_blob_never_handed_is_refused() {
     let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
     let flight = kernel.open_flight();
-    let refused = kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 9 })), None, None, Some("[5]")).unwrap_err();
+    let refused = kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 9 })), None, Some("[5]")).unwrap_err();
     assert!(refused.contains("never handed"), "{refused}");
 }
 
@@ -1372,7 +1400,7 @@ fn control_a_fold_with_no_blobs_handed_reads_the_program_inline() {
     let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
     let program = json!({ "name": "crm", "orbitals": [] });
     let flight = kernel.open_flight();
-    let folded = HeldHost::default().read(&kernel.fold_in_order(flight, &guest_client_answer(program.clone()), None, None, None).unwrap());
+    let folded = HeldHost::default().read(&kernel.fold_in_order(flight, &guest_client_answer(program.clone()), None, None).unwrap());
     assert_eq!(guest_view_program(&folded), program);
 }
 
@@ -1382,10 +1410,10 @@ fn control_a_fold_with_no_blobs_handed_reads_the_program_inline() {
 fn an_answer_echoing_a_blob_the_kernel_holds_keeps_it() {
     let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
     let flight = kernel.open_flight();
-    kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, None, Some("[5]")).unwrap();
+    kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, Some("[5]")).unwrap();
     kernel.end_flight(flight);
     let flight = kernel.open_flight();
-    let folded = parsed(&kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, None, None).unwrap());
+    let folded = parsed(&kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, None).unwrap());
     kernel.end_flight(flight);
     assert_eq!(guest_view_program(&folded), json!({ "$blob": 5 }));
     assert_eq!(parsed(&kernel.blobs_released()), json!([]), "the echoed blob is the one the kernel holds");
@@ -1395,12 +1423,114 @@ fn an_answer_echoing_a_blob_the_kernel_holds_keeps_it() {
 fn control_an_echo_of_a_blob_the_kernel_let_go_is_refused() {
     let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
     let flight = kernel.open_flight();
-    kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, None, Some("[5]")).unwrap();
+    kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 5 })), None, Some("[5]")).unwrap();
     kernel.end_flight(flight);
     let flight = kernel.open_flight();
-    kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 6 })), None, None, Some("[6]")).unwrap();
+    kernel.fold_in_order(flight, &guest_client_answer(json!({ "$blob": 6 })), None, Some("[6]")).unwrap();
     kernel.end_flight(flight);
     assert!(parsed(&kernel.blobs_released()).as_array().unwrap().contains(&json!(5)));
-    let refused = kernel.fold_in_order(kernel.open_flight(), &guest_client_answer(json!({ "$blob": 5 })), None, None, None).unwrap_err();
+    let refused = kernel.fold_in_order(kernel.open_flight(), &guest_client_answer(json!({ "$blob": 5 })), None, None).unwrap_err();
     assert!(refused.contains("never handed"), "{refused}");
+}
+
+/// P-058 W12: a browser drives the kernel through `post`, `run` and `take` alone: it answers the register, then each
+/// `post` out with the raw answer, and the input it posted ends `done`.
+#[test]
+fn a_host_drives_a_dispatch_through_post_run_and_take() {
+    let schema = std::fs::read_to_string(embed_dir().join("resolved/basic-entity.json")).unwrap();
+    let kernel = KernelApi::new(&schema, "c").unwrap();
+    let input = kernel.post(&json!({ "kind": "dispatch", "trait": "TaskCRUD", "event": "INIT", "payload": {} }).to_string()).unwrap();
+    let mut kinds = Vec::new();
+    for _ in 0..8 {
+        kernel.run(0);
+        let outs = parsed(&kernel.take().unwrap());
+        let outs = outs.as_array().unwrap();
+        if outs.is_empty() {
+            break;
+        }
+        for out in outs {
+            let kind = out["kind"].as_str().unwrap().to_string();
+            match kind.as_str() {
+                "register" => {
+                    kernel.post(&json!({ "kind": "registered", "answer": { "kind": "answered", "status": 404, "body": "" } }).to_string()).unwrap();
+                }
+                "post" => {
+                    let body = json!({ "success": true }).to_string();
+                    kernel.post(&json!({ "kind": "answer", "ask": out["ask"], "answer": { "kind": "answered", "status": 200, "body": body } }).to_string()).unwrap();
+                }
+                "done" => assert_eq!(out["input"], input, "{out}"),
+                _ => {}
+            }
+            kinds.push(kind);
+        }
+    }
+    for kind in ["register", "local", "post", "done"] {
+        assert!(kinds.iter().any(|k| k == kind), "{kind} in {kinds:?}");
+    }
+    assert!(!kinds.iter().any(|k| k == "failed"), "{kinds:?}");
+}
+
+#[test]
+fn control_a_message_the_port_cannot_read_is_the_error_and_the_last_error() {
+    let schema = std::fs::read_to_string(embed_dir().join("resolved/basic-entity.json")).unwrap();
+    let kernel = KernelApi::new(&schema, "c").unwrap();
+    let err = kernel.post(&json!({ "kind": "nonsense" }).to_string()).unwrap_err();
+    assert_eq!(kernel.last_error(), err);
+    assert_eq!(parsed(&kernel.take().unwrap()), json!([]), "control: a refused message causes nothing");
+}
+
+/// Drive `kernel`'s port until it asks nothing more: the register answered as a host that holds circuit state (so a
+/// dispatch posts its stateful leg), each `post` answered by `answer`; every out, in order.
+fn driven(kernel: &KernelApi, answer: impl Fn(&Value)) -> Vec<Value> {
+    let mut outs = Vec::new();
+    for _ in 0..8 {
+        kernel.run(0);
+        let taken = parsed(&kernel.take().unwrap()).as_array().unwrap().clone();
+        if taken.is_empty() {
+            break;
+        }
+        for out in &taken {
+            match out["kind"].as_str().unwrap() {
+                "register" => {
+                    kernel.post(&json!({ "kind": "registered", "answer": { "kind": "answered", "status": 200, "body": r#"{"topology":"stateful"}"# } }).to_string()).unwrap();
+                }
+                "post" => answer(out),
+                _ => {}
+            }
+        }
+        outs.extend(taken);
+    }
+    outs
+}
+
+fn guest_view_program_folded(outs: &[Value]) -> Value {
+    let folded = outs.iter().find(|out| out["kind"] == "folded").unwrap_or_else(|| panic!("a folded out: {outs:?}"));
+    guest_view_program(&json!({ "fold": { "response": folded["response"] } }))
+}
+
+/// P-058 W12, EXEC-DIST-16b on the port: a framed answer's head is read under the blob ids the transport handed, so the
+/// guest view renders the blob by its marker and the stage keeps it.
+#[test]
+fn a_framed_answer_posted_to_the_port_is_read_under_its_handed_blobs() {
+    let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
+    kernel.post(&json!({ "kind": "dispatch", "trait": "GuestSession", "event": "LOAD" }).to_string()).unwrap();
+    let outs = driven(&kernel, |post| {
+        let ask = post["ask"].as_u64().unwrap();
+        kernel.answer_framed(ask, 200, &guest_client_answer(json!({ "$blob": 5 })), Some("[5]")).unwrap();
+    });
+    assert!(!outs.iter().any(|out| out["kind"] == "failed"), "{outs:?}");
+    assert_eq!(guest_view_program_folded(&outs), json!({ "$blob": 5 }));
+    assert_eq!(parsed(&kernel.blobs_released()), json!([]), "the stage's entity holds blob 5");
+}
+
+#[test]
+fn control_a_framed_answer_naming_a_blob_never_handed_fails_its_input() {
+    let kernel = KernelApi::new(&blob_viewer(), "c").unwrap();
+    kernel.post(&json!({ "kind": "dispatch", "trait": "GuestSession", "event": "LOAD" }).to_string()).unwrap();
+    let outs = driven(&kernel, |post| {
+        let ask = post["ask"].as_u64().unwrap();
+        kernel.answer_framed(ask, 200, &guest_client_answer(json!({ "$blob": 5 })), None).unwrap();
+    });
+    let failed = outs.iter().find(|out| out["kind"] == "failed").unwrap_or_else(|| panic!("a failed out: {outs:?}"));
+    assert!(failed["message"].as_str().unwrap().contains("never handed"), "{failed}");
 }

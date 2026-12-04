@@ -105,12 +105,13 @@ test('a tick fires only while a client holds its trait, and the ledger is driven
 test('fired ticks are grouped by their declaring orbital (EXEC-TICK-6), and the coalesced relay keeps the newest per key', async () => {
   const server = new Server(tickSchema);
   server.mountClient('tab-1', 'Board', '["Scoped"]');
-  assert.deepEqual(JSON.parse(server.tickPass(0)), {});
-  assert.deepEqual(JSON.parse(server.tickPass(10)), { Board: [{ trait: 'Scoped', tick: 'beat' }] });
+  assert.deepEqual(JSON.parse(server.wake(0)).ticks, {});
+  assert.deepEqual(JSON.parse(server.wake(10)).ticks, { Board: [{ trait: 'Scoped', tick: 'beat' }] });
   const stamped = (x) => JSON.stringify({ event: 'MOVED', payload: { x }, clientId: 'tab-1', tick: 'beat', sourceTrait: 'Scoped' });
-  assert.equal(JSON.parse(server.relayTick('Board', stamped(1))), 50);
-  assert.equal(JSON.parse(server.relayTick('Board', stamped(2))), null);
-  const items = JSON.parse(server.flushTickRelay());
+  assert.equal(server.relayTick('Board', stamped(1), 100), true);
+  assert.equal(server.relayTick('Board', stamped(2), 110), true);
+  assert.deepEqual(JSON.parse(server.wake(149)).relayed, [], 'the window is still open');
+  const items = JSON.parse(server.wake(150)).relayed;
   assert.equal(items.length, 1);
   assert.deepEqual(items[0].payload, { x: 2 });
   assert.equal(server.declaresTicks(), true);
@@ -123,8 +124,30 @@ test('a stateful server refuses carried circuit state outside a delegated leg, a
   assert.equal(carried.response.success, false);
   assert.equal(carried.response.rejections[0].code, 'client-circuit-state-refused');
   const declared = new Server(JSON.stringify({ ...JSON.parse(tickSchema), locales: ['en', 'ar'] }));
-  const locale = JSON.parse(declared.start('Board', JSON.stringify({ event: 'GO', targetTrait: 'Scoped', locale: 'fr' })));
-  assert.equal(locale.response.rejections[0].code, 'locale-not-declared');
+  assert.throws(
+    () => declared.start('Board', JSON.stringify({ event: 'GO', targetTrait: 'Scoped', locale: 'fr' })),
+    (error) => error.code === 'LOCALE_NOT_DECLARED' && error.status === 400,
+  );
+});
+
+test('a client live stream reads the kernel-numbered frames, and a reopen naming the last applied frame gets what came after it', () => {
+  const server = new Server(schema);
+  const session = server.openSessionStream('tab-1');
+  const item = (event, client) => server.liveMessageItem('Draft', event, '{}', client);
+  const first = server.openLiveStream('tab-1');
+  assert.deepEqual(JSON.parse(server.livePublish(item('ONE', 'tab-1'))), [first]);
+  assert.deepEqual(JSON.parse(server.livePublish(item('ELSEWHERE', 'tab-2'))), [], 'control: another tab\'s item reaches no stream of this tab');
+  const one = JSON.parse(server.liveStreamNext(first));
+  assert.equal(one.event, 'ONE');
+  assert.match(one.id, /-1$/);
+  assert.equal(JSON.parse(server.liveStreamNext(first)), null);
+  assert.equal(server.closeLiveStream(first), true);
+  assert.deepEqual(JSON.parse(server.livePublish(item('TWO', 'tab-1'))), [], 'no stream is open, the window keeps the frame');
+  const again = server.openLiveStream('tab-1', one.id);
+  assert.equal(JSON.parse(server.liveStreamNext(again)).event, 'TWO');
+  assert.equal(JSON.parse(server.liveStreamNext(again)), null, 'the applied frame is not sent again');
+  server.closeLiveStream(again);
+  server.closeSessionStream(session);
 });
 
 test('the messages the program carries are picked by the request locale', async () => {

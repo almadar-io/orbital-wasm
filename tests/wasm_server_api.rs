@@ -14,7 +14,7 @@ fn schema() -> Value {
         "typeContractVersion": 1,
         "orbitals": [{
             "name": "Main",
-            "entity": { "name": "Note", "persistence": "persistent", "collection": "notes", "fields": [{ "name": "id", "type": "string" }, { "name": "title", "type": "string" }] },
+            "entity": { "name": "Note", "persistence": "persistent", "access_waivers": { "read": "test fixture: access is not under test", "create": "test fixture: access is not under test", "update": "test fixture: access is not under test", "delete": "test fixture: access is not under test" }, "collection": "notes", "fields": [{ "name": "id", "type": "string" }, { "name": "title", "type": "string" }] },
             "traits": [{
                 "name": "Draft", "linkedEntity": "Note",
                 "stateMachine": {
@@ -127,8 +127,8 @@ fn a_failed_call_is_the_error_and_the_last_error() {
     let err = api
         .start("Nowhere", &json!({ "event": "SAVE" }).to_string())
         .unwrap_err();
-    assert!(err.contains("Orbital not found"), "{err}");
-    assert_eq!(api.last_error(), err);
+    assert_eq!((err.code, err.status, err.message.as_str()), ("ORBITAL_NOT_FOUND", 404, "Orbital not found: Nowhere"), "{err}");
+    assert_eq!(api.last_error(), err.to_string());
     assert!(api.resume(7, "[]").is_err());
     assert!(ServerApi::new(r#"{"name":"Empty","orbitals":[]}"#).is_err());
 }
@@ -160,16 +160,19 @@ fn the_mount_ledger_is_driven_by_json_and_a_bad_list_is_refused() {
 }
 
 #[test]
-fn the_tick_relay_opens_a_window_once_and_flushes_the_newest() {
+fn the_tick_relay_opens_a_window_once_and_its_wake_hands_the_newest() {
     let api = ServerApi::new(&schema().to_string()).unwrap();
     let stamped = |x: u32| json!({ "event": "MOVED", "payload": x, "clientId": "tab-1", "tick": "beat", "sourceTrait": "Draft" }).to_string();
-    assert_eq!(api.relay_tick("Main", &stamped(1)).unwrap(), "50");
-    assert_eq!(api.relay_tick("Main", &stamped(2)).unwrap(), "null");
-    let items: Value = serde_json::from_str(&api.flush_tick_relay().unwrap()).unwrap();
-    assert_eq!(items.as_array().unwrap().len(), 1);
+    assert!(api.relay_tick("Main", &stamped(1), 0).unwrap());
+    assert!(api.relay_tick("Main", &stamped(2), 10).unwrap());
+    assert!(api.next_wake_in_ms(10).is_some_and(|ms| ms <= 40));
+    let woke: Value = serde_json::from_str(&api.wake(50).unwrap()).unwrap();
+    let items = woke["relayed"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
     assert_eq!(items[0]["payload"].as_f64(), Some(2.0));
     assert_eq!(items[0]["originClientId"], json!("tab-1"));
-    assert!(api.relay_tick("Main", "not json").is_err());
+    assert!(woke["ticks"].is_object());
+    assert!(api.relay_tick("Main", "not json", 60).is_err());
 }
 
 #[test]
@@ -328,7 +331,7 @@ fn endpoint_program() -> Value {
         "typeContractVersion": 1,
         "orbitals": [{
             "name": "Main",
-            "entity": { "name": "Note", "persistence": "persistent", "collection": "notes", "fields": [{ "name": "id", "type": "string" }] },
+            "entity": { "name": "Note", "persistence": "persistent", "access_waivers": { "read": "test fixture: access is not under test", "create": "test fixture: access is not under test", "update": "test fixture: access is not under test", "delete": "test fixture: access is not under test" }, "collection": "notes", "fields": [{ "name": "id", "type": "string" }] },
             "traits": [
                 { "name": "ViewT", "linkedEntity": "Note", "stateMachine": { "states": [{ "name": "a", "isInitial": true }], "transitions": [{ "from": "a", "to": "a", "event": "INIT", "effects": [] }] } },
                 { "name": "HttpT", "linkedEntity": "Note", "stateMachine": { "states": [{ "name": "a", "isInitial": true }], "transitions": [{ "from": "a", "to": "a", "event": "INIT", "effects": [] }] } }
@@ -342,19 +345,22 @@ fn endpoint_program() -> Value {
 }
 
 #[test]
-fn the_boot_mounts_are_the_kernels_for_the_side_and_never_a_route_trait() {
+fn the_boot_requests_are_the_kernels_for_the_side_one_batch_per_orbital_and_never_a_route_trait() {
     let api = ServerApi::new(&endpoint_program().to_string()).unwrap();
-    let server: Value = serde_json::from_str(&api.boot_mounts("server").unwrap()).unwrap();
-    assert_eq!(server, json!([{ "trait": "HttpT", "event": "INIT" }]));
+    let server: Value = serde_json::from_str(&api.boot_requests("server").unwrap()).unwrap();
+    assert_eq!(server.as_array().map(Vec::len), Some(1), "{server}");
+    assert_eq!(server[0]["orbital"], json!("Main"));
+    assert_eq!(server[0]["request"]["mount"], json!([{ "trait": "HttpT", "event": "INIT" }]));
+    assert_eq!(server[0]["request"]["event"], json!("INIT"));
 }
 
 #[test]
 fn control_the_process_side_boots_no_http_trait_and_an_unknown_side_is_refused() {
     let api = ServerApi::new(&endpoint_program().to_string()).unwrap();
-    assert_eq!(api.boot_mounts("process").unwrap(), "[]");
+    assert_eq!(api.boot_requests("process").unwrap(), "[]");
     let route: Value = serde_json::from_str(&api.route_mounts("/").unwrap()).unwrap();
     assert_eq!(route, json!([{ "trait": "ViewT", "event": "INIT" }]));
-    assert!(api.boot_mounts("everywhere").is_err());
+    assert!(api.boot_requests("everywhere").is_err());
     assert!(api.last_error().contains("parse side"));
 }
 
@@ -435,7 +441,7 @@ fn lambda_program() -> Value {
         "_metadata": { "dispatchFacts": { "busExcluded": [], "targetOptions": [] }, "protocols": [{ "name": "route", "address": null, "viewer": false, "grant": null, "side": "client" }] },
         "orbitals": [{
             "name": "Main",
-            "entity": { "name": "Note", "persistence": "persistent", "collection": "notes", "fields": [{ "name": "id", "type": "string" }] },
+            "entity": { "name": "Note", "persistence": "persistent", "access_waivers": { "read": "test fixture: access is not under test", "create": "test fixture: access is not under test", "update": "test fixture: access is not under test", "delete": "test fixture: access is not under test" }, "collection": "notes", "fields": [{ "name": "id", "type": "string" }] },
             "traits": [{
                 "name": "Pick", "linkedEntity": "Note",
                 "emits": [
@@ -577,7 +583,7 @@ fn store_driver_program() -> Value {
         "typeContractVersion": 1,
         "orbitals": [{
             "name": "Main",
-            "entity": { "name": "Note", "persistence": "persistent", "store": "Rows", "fields": [{ "name": "id", "type": "string" }] },
+            "entity": { "name": "Note", "persistence": "persistent", "access_waivers": { "read": "test fixture: access is not under test", "create": "test fixture: access is not under test", "update": "test fixture: access is not under test", "delete": "test fixture: access is not under test" }, "store": "Rows", "fields": [{ "name": "id", "type": "string" }] },
             "traits": [{ "name": "Viewer", "linkedEntity": "Note", "dispatch": "client", "stateMachine": machine }],
             "pages": [{ "name": "Home", "path": "/", "traits": [{ "ref": "Viewer" }] }]
         }, {
