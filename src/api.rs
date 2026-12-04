@@ -902,9 +902,18 @@ impl ServerApi {
         )
     }
 
-    /// The kernel's mounts for a host start on `side` (`client|server|process|start`), `MountSeed[]` as JSON.
-    pub fn boot_mounts(&self, side: &str) -> Result<String, String> {
-        self.record(side_of(side).and_then(|side| to_json(&self.embedded.boot_mounts(side))))
+    /// The requests a host start on `side` (`server|process|start`) runs (EXEC-ENDPOINT-3): the kernel's boot mounts, one
+    /// mount batch per owning orbital, as `[{ orbital, request }]` JSON. The host sends each and groups nothing.
+    pub fn boot_requests(&self, side: &str) -> Result<String, String> {
+        #[derive(Serialize)]
+        struct BootRequest {
+            orbital: String,
+            request: orbital_core::EventRequest,
+        }
+        self.record(side_of(side).and_then(|side| {
+            let requests: Vec<BootRequest> = self.embedded.boot_requests(side, None).into_iter().map(|(orbital, request)| BootRequest { orbital, request }).collect();
+            to_json(&requests)
+        }))
     }
 
     /// The payload a deferred completion's push carries to the browser (EXEC-QUEUE-10), as JSON.

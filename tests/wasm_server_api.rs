@@ -345,19 +345,22 @@ fn endpoint_program() -> Value {
 }
 
 #[test]
-fn the_boot_mounts_are_the_kernels_for_the_side_and_never_a_route_trait() {
+fn the_boot_requests_are_the_kernels_for_the_side_one_batch_per_orbital_and_never_a_route_trait() {
     let api = ServerApi::new(&endpoint_program().to_string()).unwrap();
-    let server: Value = serde_json::from_str(&api.boot_mounts("server").unwrap()).unwrap();
-    assert_eq!(server, json!([{ "trait": "HttpT", "event": "INIT" }]));
+    let server: Value = serde_json::from_str(&api.boot_requests("server").unwrap()).unwrap();
+    assert_eq!(server.as_array().map(Vec::len), Some(1), "{server}");
+    assert_eq!(server[0]["orbital"], json!("Main"));
+    assert_eq!(server[0]["request"]["mount"], json!([{ "trait": "HttpT", "event": "INIT" }]));
+    assert_eq!(server[0]["request"]["event"], json!("INIT"));
 }
 
 #[test]
 fn control_the_process_side_boots_no_http_trait_and_an_unknown_side_is_refused() {
     let api = ServerApi::new(&endpoint_program().to_string()).unwrap();
-    assert_eq!(api.boot_mounts("process").unwrap(), "[]");
+    assert_eq!(api.boot_requests("process").unwrap(), "[]");
     let route: Value = serde_json::from_str(&api.route_mounts("/").unwrap()).unwrap();
     assert_eq!(route, json!([{ "trait": "ViewT", "event": "INIT" }]));
-    assert!(api.boot_mounts("everywhere").is_err());
+    assert!(api.boot_requests("everywhere").is_err());
     assert!(api.last_error().contains("parse side"));
 }
 

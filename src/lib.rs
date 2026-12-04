@@ -898,9 +898,9 @@ impl Server {
         self.api.get_state(trait_name, entity_id.as_deref())
     }
 
-    #[wasm_bindgen(js_name = bootMounts)]
-    pub fn boot_mounts(&self, side: &str) -> Result<String, JsError> {
-        self.api.boot_mounts(side).map_err(js)
+    #[wasm_bindgen(js_name = bootRequests)]
+    pub fn boot_requests(&self, side: &str) -> Result<String, JsError> {
+        self.api.boot_requests(side).map_err(js)
     }
 
     #[wasm_bindgen(js_name = browserRuns)]
