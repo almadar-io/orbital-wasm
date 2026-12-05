@@ -860,6 +860,18 @@ impl Server {
             .map_err(refusal_js)
     }
 
+    /// Follow a free-running schedule that records every mailbox turn; [`Self::recorded_schedule`] reads it.
+    #[wasm_bindgen(js_name = recordSchedule)]
+    pub fn record_schedule(&self) {
+        self.api.record_schedule();
+    }
+
+    /// The entries the followed schedule recorded, as `RecordedEntry[]` JSON; `[]` while none is followed.
+    #[wasm_bindgen(js_name = recordedSchedule)]
+    pub fn recorded_schedule(&self) -> Result<String, JsError> {
+        self.api.recorded_schedule().map_err(js)
+    }
+
     #[wasm_bindgen(js_name = readEntityRows)]
     pub fn read_entity_rows(&self, entity: &str, viewer_json: Option<String>) -> Result<String, JsValue> {
         self.api.read_entity_rows(entity, viewer_json.as_deref()).map_err(refusal_js)

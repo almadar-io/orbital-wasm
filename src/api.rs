@@ -688,6 +688,16 @@ impl ServerApi {
         })
     }
 
+    /// [`Self::new`] whose kernel answers row asks from `source` itself; the host answers the rest.
+    pub fn with_source(
+        resolved_schema_json: &str,
+        source: std::sync::Arc<dyn orbital_core::runtime::entity_source::EntitySource>,
+    ) -> Result<Self, ApiError> {
+        let schema: OrbitalSchema =
+            parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
+        Ok(Self { embedded: EmbeddedServer::with_source(schema, source)?, last_error: Mutex::new(String::new()) })
+    }
+
     /// [`Self::new`] whose dispatches stamp `@now` from `clock` instead of the wall clock.
     pub fn with_clock(resolved_schema_json: &str, clock: orbital_core::runtime::DispatchClock) -> Result<Self, ApiError> {
         let schema: OrbitalSchema = parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
@@ -695,17 +705,16 @@ impl ServerApi {
     }
 
     /// Follow a free-running schedule that records every mailbox turn; [`Self::recorded_schedule`] reads it. Native
-    /// kernels only: the schedule is not built for wasm32.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// kernels also run their mailboxes on the schedule's one-slot scheduler; wasm32 has none, so it only records.
     pub fn record_schedule(&self) {
         let schedule = orbital_core::runtime::kernel::schedule::Schedule::new();
+        #[cfg(not(target_arch = "wasm32"))]
         schedule.pick_runnables();
         schedule.run_free();
         self.embedded.kernel().follow_schedule(schedule, "program");
     }
 
     /// The entries the followed schedule recorded, as `RecordedEntry[]` JSON; `[]` while none is followed.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn recorded_schedule(&self) -> Result<String, String> {
         self.record(to_json(&self.embedded.recorded_schedule()))
     }
