@@ -291,6 +291,10 @@ impl ServerHandle {
         self.0.resolve_rows(ref_json, client_id)
     }
 
+    pub fn read_entity_rows(&self, entity: &str, viewer_json: Option<&str>) -> Result<String, ServerRefusal> {
+        self.0.read_entity_rows(entity, viewer_json)
+    }
+
     pub fn resume_resolve(&self, flight: u64, replies_json: &str) -> Result<String, ServerRefusal> {
         self.0.resume_resolve(flight, replies_json)
     }

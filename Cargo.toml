@@ -32,3 +32,6 @@ web-sys = { version = "=0.3.103", features = ["HtmlCanvasElement"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 orbital-core = { git = "https://github.com/almadar-io/orbital-core", branch = "main", default-features = false }
 orbital-canvas = { git = "https://github.com/almadar-io/orbital-canvas", branch = "main", default-features = false }
+
+[dev-dependencies]
+orbital-lolo = { git = "https://github.com/almadar-io/orbital-lolo", branch = "main" }

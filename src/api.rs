@@ -688,6 +688,28 @@ impl ServerApi {
         })
     }
 
+    /// [`Self::new`] whose dispatches stamp `@now` from `clock` instead of the wall clock.
+    pub fn with_clock(resolved_schema_json: &str, clock: orbital_core::runtime::DispatchClock) -> Result<Self, ApiError> {
+        let schema: OrbitalSchema = parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
+        Ok(Self { embedded: EmbeddedServer::with_clock(schema, clock)?, last_error: Mutex::new(String::new()) })
+    }
+
+    /// Follow a free-running schedule that records every mailbox turn; [`Self::recorded_schedule`] reads it. Native
+    /// kernels only: the schedule is not built for wasm32.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn record_schedule(&self) {
+        let schedule = orbital_core::runtime::kernel::schedule::Schedule::new();
+        schedule.pick_runnables();
+        schedule.run_free();
+        self.embedded.kernel().follow_schedule(schedule, "program");
+    }
+
+    /// The entries the followed schedule recorded, as `RecordedEntry[]` JSON; `[]` while none is followed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn recorded_schedule(&self) -> Result<String, String> {
+        self.record(to_json(&self.embedded.recorded_schedule()))
+    }
+
     fn record<T, E: std::fmt::Display>(&self, result: Result<T, E>) -> Result<T, E> {
         if let Err(e) = &result {
             if let Ok(mut slot) = self.last_error.lock() {
@@ -841,6 +863,10 @@ impl ServerApi {
     /// session `client_id` names; a `ResolveProgressWire` as JSON.
     pub fn resolve_rows(&self, ref_json: &str, client_id: Option<&str>) -> Result<String, ServerRefusal> {
         self.record(self.embedded.resolve_rows_json(ref_json, client_id))
+    }
+
+    pub fn read_entity_rows(&self, entity: &str, viewer_json: Option<&str>) -> Result<String, ServerRefusal> {
+        self.record(self.embedded.read_entity_rows_json(entity, viewer_json))
     }
 
     /// Run `wake` once the resolve `flight`, which awaited no host request, has the reply it is parked on; `false` when none waits as `flight`.
