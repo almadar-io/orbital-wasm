@@ -253,47 +253,6 @@ impl Kernel {
         self.api.open_flight() as f64
     }
 
-    #[wasm_bindgen(js_name = foldInOrder)]
-    pub fn fold_in_order(
-        &self,
-        flight: f64,
-        response_json: &[u8],
-        already_delivered_json: Option<String>,
-        blobs_json: Option<String>,
-    ) -> Result<String, JsError> {
-        self.pumped(self.api
-            .fold_in_order(
-                flight as u64,
-                std::str::from_utf8(response_json).map_err(|e| format!("response_json: {e}")).map_err(js)?,
-                already_delivered_json.as_deref(),
-                blobs_json.as_deref(),
-            )
-            .map_err(js))
-    }
-
-    #[wasm_bindgen(js_name = deliverEmitToListeners)]
-    pub fn deliver_emit_to_listeners(
-        &self,
-        flight: f64,
-        emitted_json: &str,
-    ) -> Result<String, JsError> {
-        self.pumped(self.api
-            .deliver_emit_to_listeners(flight as u64, emitted_json)
-            .map_err(js))
-    }
-
-    #[wasm_bindgen(js_name = deliverOriginEmit)]
-    pub fn deliver_origin_emit(&self, flight: f64, emitted_json: &str) -> Result<String, JsError> {
-        self.pumped(self.api
-            .deliver_origin_emit(flight as u64, emitted_json)
-            .map_err(js))
-    }
-
-    #[wasm_bindgen(js_name = nextFold)]
-    pub fn next_fold(&self) -> Result<Option<String>, JsError> {
-        self.pumped(self.api.next_fold().map_err(js))
-    }
-
     /// The held render values (EXEC-DIST-16) the kernel has let go of since the last call: a JSON array of ids.
     #[wasm_bindgen(js_name = heldReleased)]
     pub fn held_released(&self) -> String {

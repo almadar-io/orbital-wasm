@@ -274,28 +274,41 @@ const blobViewer = JSON.stringify({
   }],
 });
 const guestClient = (program) => utf8.encode(JSON.stringify({ success: true, transitioned: true, emittedEvents: [{ event: 'GUEST_CLIENT', payload: { guest: 'g', program }, source: { orbital: 'Sessions', trait: 'GuestSession' } }] }));
-const renderedProgram = (text) => {
-  const held = new Map();
-  const answer = resolveHeld(JSON.parse(text), held);
-  const render = answer.fold.response.clientEffectsByTrait.find((e) => e.traitName === 'GuestStage' && e.effect[0] === 'render-ui');
+const guestLoad = (kernel, held, program, handed) => {
+  kernel.post(JSON.stringify({ kind: 'dispatch', trait: 'GuestSession', event: 'LOAD' }));
+  const outs = [];
+  for (let i = 0; i < 8; i += 1) {
+    kernel.run(0);
+    const taken = resolveHeld(JSON.parse(kernel.take()), held);
+    if (taken.length === 0) break;
+    for (const out of taken) {
+      if (out.kind === 'register') kernel.post(JSON.stringify({ kind: 'registered', answer: { kind: 'answered', status: 200, body: '{"topology":"stateful"}' } }));
+      if (out.kind === 'post') kernel.answerFramed(out.ask, 200, guestClient(program), handed);
+    }
+    outs.push(...taken);
+  }
+  return outs;
+};
+const foldedProgram = (outs) => {
+  const folded = outs.find((out) => out.kind === 'folded');
+  assert.ok(folded, JSON.stringify(outs));
+  const render = folded.response.clientEffectsByTrait.find((e) => e.traitName === 'GuestStage' && e.effect[0] === 'render-ui');
   return render.effect[2].program;
 };
+const failedMessage = (outs) => outs.find((out) => out.kind === 'failed')?.message;
 
-test('a folded blob is stored and rendered by its marker, and released once replaced (EXEC-DIST-16b)', () => {
+test('a framed blob is stored and rendered by its marker, and released once replaced (EXEC-DIST-16b)', () => {
   const kernel = new Kernel(utf8.encode(blobViewer), 'c');
-  let flight = kernel.openFlight();
-  assert.deepEqual(renderedProgram(kernel.foldInOrder(flight, guestClient({ $blob: 5 }), undefined, undefined, '[5]')), { $blob: 5 });
-  kernel.endFlight(flight);
+  const held = new Map();
+  assert.deepEqual(foldedProgram(guestLoad(kernel, held, { $blob: 5 }, '[5]')), { $blob: 5 });
   assert.deepEqual(JSON.parse(kernel.blobsReleased()), []);
-  flight = kernel.openFlight();
-  assert.deepEqual(renderedProgram(kernel.foldInOrder(flight, guestClient({ $blob: 6 }), undefined, undefined, '[6]')), { $blob: 6 });
-  kernel.endFlight(flight);
+  assert.deepEqual(foldedProgram(guestLoad(kernel, held, { $blob: 6 }, '[6]')), { $blob: 6 });
   assert.deepEqual(JSON.parse(kernel.blobsReleased()), [5]);
-  assert.throws(() => kernel.foldInOrder(kernel.openFlight(), guestClient({ $blob: 9 }), undefined, undefined, '[7]'), /never handed/);
+  assert.match(failedMessage(guestLoad(kernel, held, { $blob: 9 }, '[7]')), /never handed/);
 });
 
-test('control: a fold with no blobs handed reads the program inline', () => {
+test('control: a framed answer with no blobs handed reads the program inline', () => {
   const kernel = new Kernel(utf8.encode(blobViewer), 'c');
   const program = { name: 'crm', orbitals: [] };
-  assert.deepEqual(renderedProgram(kernel.foldInOrder(kernel.openFlight(), guestClient(program))), program);
+  assert.deepEqual(foldedProgram(guestLoad(kernel, new Map(), program)), program);
 });

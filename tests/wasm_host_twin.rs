@@ -254,7 +254,6 @@ fn play(twin: &Json) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "G-ORBITAL-CORE-334: the embedded server it wraps steps an idle process's dispatch on the host's thread, so nothing is recorded"]
 fn the_process_model_twin_plays_on_the_wasm_server_api_as_recorded() {
     let differences = play(&twin("process-model.twin.json"));
     assert!(differences.is_empty(), "the wasm server API differs from the twin:\n{}", differences.join("\n"));

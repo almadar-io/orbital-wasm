@@ -3,9 +3,8 @@
 //! JS host calls. Marshalling only: every decision is `orbital_core::embed`'s.
 
 use orbital_core::effects::MountSeed;
-use orbital_core::embed::wire::{FoldProgressWire, FoldedNextWire};
 use orbital_core::embed::{
-    parse_theme_mode, EmbeddedKernel, EmbeddedServer, FoldProgress, ServerRefusal,
+    parse_theme_mode, EmbeddedKernel, EmbeddedServer, ServerRefusal,
 };
 use orbital_core::runtime::kernel::request::RequestCaller;
 use orbital_core::runtime::kernel::EntryError;
@@ -212,94 +211,6 @@ impl KernelApi {
     /// Open a flight for work the kernel did not wire (a dispatch the host ran on its own, a frame's browser leg).
     pub fn open_flight(&self) -> u64 {
         self.embedded().open_flight()
-    }
-
-    /// [`Self::apply_server_response`] in flight order (EXEC-CONC-8): a `FoldProgressWire` as JSON, the answer folded
-    /// now or queued behind an older flight. `blobs_json` lists the blob ids (EXEC-DIST-16b) the host handed with it.
-    pub fn fold_in_order(
-        &self,
-        flight: u64,
-        response_json: &str,
-        already_delivered_json: Option<&str>,
-        blobs_json: Option<&str>,
-    ) -> Result<String, String> {
-        self.record((|| {
-            let handed: Vec<u64> = match blobs_json {
-                Some(ids) if !ids.is_empty() => parse(ids, "blobs_json")?,
-                _ => Vec::new(),
-            };
-            let response: EventResponse = {
-                let mut blobs = self.blobs.lock().map_err(|_| "blobs poisoned".to_string())?;
-                orbital_core::blobs::read_with(&mut blobs, &handed, || parse(response_json, "response_json"))?
-            };
-            let already: HashSet<(String, String)> = match already_delivered_json {
-                Some(s) if !s.is_empty() => {
-                    parse::<Vec<(String, String)>>(s, "already_delivered_json")?
-                        .into_iter()
-                        .collect()
-                }
-                _ => HashSet::new(),
-            };
-            let progress = match self
-                .embedded()
-                .fold_in_order(flight, response, already)?
-            {
-                FoldProgress::Applied(fold) => FoldProgressWire::Applied { fold: *fold },
-                FoldProgress::Queued { ticket } => FoldProgressWire::Queued { ticket },
-            };
-            self.json(&progress)
-        })())
-    }
-
-    /// [`Self::fold_in_order`] for an emit that entered from outside the kernel: delivered to its declared listeners
-    /// only (guards and payload mapping included), a `FoldProgressWire` as JSON.
-    pub fn deliver_emit_to_listeners(
-        &self,
-        flight: u64,
-        emitted_json: &str,
-    ) -> Result<String, String> {
-        self.record((|| {
-            let emitted: orbital_core::EmittedEvent = self.read_held(emitted_json, "emitted_json")?;
-            let progress = match self.embedded().deliver_emit_to_listeners(flight, emitted)? {
-                FoldProgress::Applied(fold) => FoldProgressWire::Applied { fold: *fold },
-                FoldProgress::Queued { ticket } => FoldProgressWire::Queued { ticket },
-            };
-            self.json(&progress)
-        })())
-    }
-
-    /// [`Self::deliver_emit_to_listeners`] for a live message of this client's own running call, whose emitter ran its own
-    /// arm as that call's progress dispatch: the emitter is not delivered its own emit a second time.
-    pub fn deliver_origin_emit(&self, flight: u64, emitted_json: &str) -> Result<String, String> {
-        self.record((|| {
-            let emitted: orbital_core::EmittedEvent = self.read_held(emitted_json, "emitted_json")?;
-            let progress = match self.embedded().deliver_origin_emit(flight, emitted)? {
-                FoldProgress::Applied(fold) => FoldProgressWire::Applied { fold: *fold },
-                FoldProgress::Queued { ticket } => FoldProgressWire::Queued { ticket },
-            };
-            self.json(&progress)
-        })())
-    }
-
-    /// The oldest queued answer that can fold now, folded: a `FoldedNextWire` as JSON, or `None` when nothing waits.
-    pub fn next_fold(&self) -> Result<Option<String>, String> {
-        self.record(
-            self.embedded()
-                .next_fold()
-                .map(|next| {
-                    self.json(&match next.outcome {
-                        Ok(fold) => FoldedNextWire::Applied {
-                            ticket: next.ticket,
-                            fold,
-                        },
-                        Err(error) => FoldedNextWire::Failed {
-                            ticket: next.ticket,
-                            error,
-                        },
-                    })
-                })
-                .transpose(),
-        )
     }
 
     /// The flight is done: its answers are folded, or the host gave up on them.
