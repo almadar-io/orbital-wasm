@@ -822,7 +822,7 @@ impl ServerApi {
         self.record(self.embedded.resume_json(flight, replies_json))
     }
 
-    /// The oldest queued request, started now the lane is free; a `NextWire` as JSON, or `null`.
+    /// The answer of the next work that waited for its process, which the kernel already ran; a `NextWire` as JSON, or `null`.
     pub fn next(&self) -> Result<String, ServerRefusal> {
         self.record(self.embedded.next_json())
     }

@@ -778,7 +778,7 @@ impl Server {
             .map_err(refusal_js)
     }
 
-    /// The oldest queued request, started now the lane is free (`NextWire` JSON), or `null`.
+    /// The answer of the next work that waited for its process, which the kernel already ran (`NextWire` JSON), or `null`.
     pub fn next(&self) -> Result<String, JsValue> {
         self.api.next().map_err(refusal_js)
     }
