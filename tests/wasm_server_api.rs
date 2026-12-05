@@ -263,7 +263,7 @@ fn a_stored_server_answers_its_own_row_asks_and_finishes_in_one_call() {
     let done = progress(&server.start("Main", &save()).unwrap());
     assert_eq!(done["status"], "done", "{done:#}");
     assert_eq!(done["response"]["states"]["Draft"], json!("saved"), "{done:#}");
-    assert_eq!(cache.list("Note").unwrap().len(), 1, "the row is in the store");
+    assert_eq!(cache.list("notes").unwrap().len(), 1, "the row is in the store the ask named");
     assert_eq!(server.api().in_flight(), 0);
 }
 
@@ -282,7 +282,7 @@ fn control_a_stored_server_leaves_the_hosts_asks_to_the_host() {
     assert_eq!(waiting["status"], "await", "{waiting:#}");
     let kinds: Vec<&str> = waiting["requests"].as_array().unwrap().iter().map(|r| r["request"]["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["random"], "only the host's ask is listed");
-    assert_eq!(cache.list("Note").unwrap().len(), 1, "the row was written before the host was asked");
+    assert_eq!(cache.list("notes").unwrap().len(), 1, "the row was written before the host was asked");
     let id = waiting["requests"][0]["id"].clone();
     let reply = json!([{ "id": id, "answer": { "kind": "random", "result": { "error": "down" } } }]);
     let done = progress(&server.resume(waiting["flight"].as_u64().unwrap(), &reply.to_string()).unwrap());

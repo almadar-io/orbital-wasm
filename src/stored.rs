@@ -72,9 +72,6 @@ impl StoredServer {
                 let EntityRef::Inline(def) = entity else {
                     continue;
                 };
-                if let Some(collection) = &def.collection {
-                    source.bind_collection(&def.name, collection);
-                }
                 api.set_capabilities(&def.name, &query, &write)
                     .map_err(ApiError::Marshal)?;
             }
