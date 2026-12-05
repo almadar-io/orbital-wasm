@@ -470,12 +470,6 @@ impl Kernel {
         self.api.set_theme_mode(mode).map_err(js)
     }
 
-    /// The host runs the listeners of every emit it marks `dispatched` (the JS runtime, `orbital-server`).
-    #[wasm_bindgen(js_name = setHostFansOut)]
-    pub fn set_host_fans_out(&self, fans_out: bool) {
-        self.api.set_host_fans_out(fans_out);
-    }
-
     /// Record each dispatch as a trace item while on, for the host's `program/live { kind: "trace" }` streams.
     #[wasm_bindgen(js_name = setTraceOn)]
     pub fn set_trace_on(&self, on: bool) {

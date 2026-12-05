@@ -479,11 +479,6 @@ impl KernelApi {
         self.record(parse_theme_mode(mode).map(|m| self.embedded().set_theme_mode(m)))
     }
 
-    /// The host runs the listeners of every emit it marks `dispatched` (a worklist host).
-    pub fn set_host_fans_out(&self, fans_out: bool) {
-        self.embedded().set_host_fans_out(fans_out);
-    }
-
     /// Record each dispatch as a trace item, for the host's `program/live { kind: "trace" }` streams (EXEC-DIST-14).
     pub fn set_trace_on(&self, on: bool) {
         self.trace.set_on(on);
