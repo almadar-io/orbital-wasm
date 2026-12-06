@@ -975,6 +975,12 @@ impl Server {
         self.api.relay_tick(orbital, request_json, now_ms.max(0.0) as u64).map_err(js)
     }
 
+    #[wasm_bindgen(js_name = setUnconnectedSessionExpiry)]
+    pub fn set_unconnected_session_expiry(&self, expiry_ms: Option<f64>) {
+        self.api
+            .set_unconnected_session_expiry(expiry_ms.map(|ms| ms.max(0.0) as u64));
+    }
+
     #[wasm_bindgen(js_name = setTickRelayInterval)]
     pub fn set_tick_relay_interval(&self, interval_ms: f64) {
         self.api

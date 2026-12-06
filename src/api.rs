@@ -953,6 +953,12 @@ impl ServerApi {
         )
     }
 
+    /// How long, in ms, a session whose live stream never opened may stay quiet before it is freed (EXEC-DIST-9);
+    /// `None` never frees such a session.
+    pub fn set_unconnected_session_expiry(&self, expiry_ms: Option<u64>) {
+        self.embedded.kernel().set_unconnected_session_expiry(expiry_ms.map(std::time::Duration::from_millis));
+    }
+
     /// The relay window's length in ms.
     pub fn set_tick_relay_interval(&self, interval_ms: u64) {
         self.embedded.set_tick_relay_interval(interval_ms);
