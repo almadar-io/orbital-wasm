@@ -45,7 +45,10 @@
         ],
         "id": "ent_FMSWCCM6MA3A52D5YMR6QVE31R",
         "name": "Note",
-        "persistence": "persistent"
+        "persistence": "persistent",
+        "access_waivers": {
+          "create": "A kernel host test: what it checks is the write path through the host answers, not who may write."
+        }
       },
       "id": "orb_5FSVHFS1X6GYK3AX9YA0MSBBMY",
       "name": "Main",

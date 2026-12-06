@@ -16,7 +16,10 @@
             "name": "title",
             "type": "string"
           }
-        ]
+        ],
+        "access_waivers": {
+          "create": "A kernel host test: what it checks is the write path through the host answers, not who may write."
+        }
       },
       "traits": [
         {
