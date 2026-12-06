@@ -715,7 +715,7 @@ impl ServerApi {
             let ran: LiveRanWire = parse(ran_json, "ran_json")?;
             let response: EventResponse = parse(response_json, "response_json")?;
             let payload = ran.payload.unwrap_or(Value::Null);
-            let host = orbital_core::HostRan { orbital: ran.orbital, trait_name: &ran.trait_name, event: &ran.event, payload: &payload, entity_id: ran.entity_id.as_deref().unwrap_or(orbital_core::RUNTIME_SINGLETON) };
+            let host = orbital_core::HostRan { orbital: ran.orbital, trait_name: &ran.trait_name, event: &ran.event, payload: &payload, entity_id: ran.entity_id.as_deref() };
             to_json(&self.embedded.kernel().live_items_of_completion(&host, response, client_id))
         })())
     }
