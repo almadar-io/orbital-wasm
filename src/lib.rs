@@ -879,6 +879,11 @@ impl Server {
         self.api.completion_request(completion_json).map_err(js)
     }
 
+    #[wasm_bindgen(js_name = endKeyedAsk)]
+    pub fn end_keyed_ask(&self, site_json: &str, key: &str) -> Result<(), JsError> {
+        self.api.end_keyed_ask(site_json, key).map_err(js)
+    }
+
     #[wasm_bindgen(js_name = browserRuns)]
     pub fn browser_runs(&self, trait_name: &str) -> bool {
         self.api.browser_runs(trait_name)

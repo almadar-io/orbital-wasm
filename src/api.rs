@@ -864,6 +864,22 @@ impl ServerApi {
         self.record(self.embedded.completion_request_json(completion_json))
     }
 
+    /// A keyed ask whose outcome takes no declared route ends (EXEC-QUEUE-10): the kernel drops its record and the row it
+    /// held, as the native host does when a completion has no route. `site_json` is the ask's `CallSiteWire`; the session
+    /// is the tab the asking dispatch served, the program session with none.
+    pub fn end_keyed_ask(&self, site_json: &str, key: &str) -> Result<(), String> {
+        self.record((|| {
+            let site: orbital_core::embed::wire::CallSiteWire = parse(site_json, "site_json")?;
+            let session = site.asker.as_ref().and_then(|asker| asker.client_id.as_deref());
+            let row = site.entity_id.as_deref().unwrap_or(orbital_core::runtime::process_result::RUNTIME_SINGLETON);
+            self.embedded
+                .kernel()
+                .host_turn(session)
+                .end_keyed_ask(&site.trait_name, row, key)
+                .map_err(|error| error.to_string())
+        })())
+    }
+
     /// The payload a deferred completion's push carries to the browser (EXEC-QUEUE-10), as JSON.
     pub fn browser_completion_payload(&self, trait_name: &str, payload_json: &str) -> Result<String, String> {
         self.record(

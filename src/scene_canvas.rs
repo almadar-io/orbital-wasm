@@ -63,6 +63,13 @@ impl SceneCanvas {
         self.inner.input_pointer(kind, x, y, button, pointer_id);
     }
 
+    /// [`Self::input_pointer`] from a pointer of a stated device (`PointerEvent.pointerType`): `touch` for a finger,
+    /// else `mouse`; pointer-region payloads carry it as `pointerKind`.
+    #[wasm_bindgen(js_name = inputPointerKind)]
+    pub fn input_pointer_kind(&mut self, kind: &str, x: f32, y: f32, button: i32, pointer_id: i32, touch: bool) {
+        self.inner.input_pointer_kind(kind, x, y, button, pointer_id, touch);
+    }
+
     /// The wheel at a point in CSS pixels with its pixel deltas; true when the canvas declares `wheelEvent`
     /// (the page must not take the wheel). `zoom` is a trackpad pinch or the wheel with Ctrl or Command held.
     pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, zoom: bool) -> bool {
@@ -83,6 +90,23 @@ impl SceneCanvas {
     #[wasm_bindgen(js_name = takeEvents)]
     pub fn take_events(&mut self) -> String {
         self.inner.take_events().to_string()
+    }
+
+    /// A number that moves exactly when [`Self::semantic_tree`] would answer differently: a shell parses the tree
+    /// again only when it moves.
+    #[wasm_bindgen(js_name = semanticRevision)]
+    pub fn semantic_revision(&self) -> u32 {
+        self.inner.semantic_revision()
+    }
+
+    /// Every asset whose fetch failed, as JSON `[{ "url", "reason" }]` sorted by url.
+    #[wasm_bindgen(js_name = failedAssets)]
+    pub fn failed_assets(&self) -> String {
+        let failed: Vec<serde_json::Value> = orbital_canvas::asset::failed_assets()
+            .into_iter()
+            .map(|(url, reason)| serde_json::json!({ "url": url, "reason": reason }))
+            .collect();
+        serde_json::Value::Array(failed).to_string()
     }
 
     /// The semantic tree as JSON, rects in CSS pixels.
