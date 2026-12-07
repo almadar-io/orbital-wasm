@@ -2,7 +2,7 @@
 name = "orbital-wasm"
 version = "18.0.0"
 edition = "2021"
-license = "BUSL-1.1"
+license = "FSL-1.1-ALv2"
 repository = "https://github.com/almadar-io/orbital-wasm"
 description = "The embedded Almadar kernel for JavaScript hosts (npm @almadar/kernel): wasm-bindgen marshalling over orbital_core::embed"
 
