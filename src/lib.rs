@@ -6,6 +6,8 @@
 
 pub mod api;
 #[cfg(target_arch = "wasm32")]
+mod console_log;
+#[cfg(target_arch = "wasm32")]
 pub mod canvas3d;
 #[cfg(target_arch = "wasm32")]
 pub mod scene_canvas;
@@ -31,6 +33,8 @@ static ALLOC: orbital_core::alloc_meter::CountingAlloc<std::alloc::System> =
 #[wasm_bindgen(start)]
 fn report_panics() {
     std::panic::set_hook(Box::new(|info| console_error(&info.to_string())));
+    #[cfg(target_arch = "wasm32")]
+    console_log::install();
     #[cfg(target_arch = "wasm32")]
     orbital_core::alloc_meter::declare_installed();
 }

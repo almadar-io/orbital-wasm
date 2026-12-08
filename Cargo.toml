@@ -27,6 +27,8 @@ js-sys = "=0.3.103"
 serde = { version = "1.0", features = ["derive"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 web-sys = { version = "=0.3.103", features = ["HtmlCanvasElement"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
