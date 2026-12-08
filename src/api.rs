@@ -1222,6 +1222,21 @@ pub fn evaluate_guards(context_json: &str, guards_json: &str) -> Result<String, 
     orbital_core::embed::eval_wire::evaluate_guards_json(context_json, guards_json)
 }
 
+/// Whether each row action is drawn for a row (`boolean[]` as JSON).
+pub fn row_actions_shown(actions_json: &str, row_json: &str, bindings_json: &str) -> Result<String, String> {
+    orbital_core::embed::eval_wire::row_actions::row_actions_shown_json(actions_json, row_json, bindings_json)
+}
+
+/// A row action's event payload (`RowActionOutcomeWire` as JSON).
+pub fn row_action_payload(action_json: &str, row_json: &str, bindings_json: &str) -> Result<String, String> {
+    orbital_core::embed::eval_wire::row_actions::row_action_payload_json(action_json, row_json, bindings_json)
+}
+
+/// A row action's resolved destination (`RowActionOutcomeWire` as JSON).
+pub fn row_action_route(destination_json: &str, row_json: &str, bindings_json: &str) -> Result<String, String> {
+    orbital_core::embed::eval_wire::row_actions::row_action_route_json(destination_json, row_json, bindings_json)
+}
+
 /// Evaluate one expression with its trace: an `EvalTracedWire` as JSON.
 pub fn evaluate_traced(context_json: &str, expression_json: &str) -> Result<String, String> {
     orbital_core::embed::eval_wire::evaluate_traced_json(context_json, expression_json)

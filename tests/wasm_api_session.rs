@@ -3,7 +3,7 @@
 
 use orbital_wasm::api::{
     check_mutation_access, contract_query_without_program, evaluate_guards, evaluate_many,
-    evaluate_traced, map_listen_payload, resolve_row_binding, scope_rows, trace_effects, KernelApi,
+    evaluate_traced, map_listen_payload, resolve_row_binding, row_action_payload, row_action_route, row_actions_shown, scope_rows, trace_effects, KernelApi,
     ServerApi,
 };
 use serde_json::{json, Value};
@@ -1426,4 +1426,41 @@ fn control_a_framed_answer_naming_a_blob_never_handed_fails_its_input() {
     });
     let failed = outs.iter().find(|out| out["kind"] == "failed").unwrap_or_else(|| panic!("a failed out: {outs:?}"));
     assert!(failed["message"].as_str().unwrap().contains("never handed"), "{failed}");
+}
+
+#[test]
+fn g_cross_1060_row_action_when_payload_and_route_are_the_kernels_verdicts() {
+    let owner_only = json!(["fn", "row", ["=", ["object/get", "@row", "ownerId"], "@user.id"]]);
+    let config_gate = json!(["fn", "row", ["=", "@config.mode", "edit"]]);
+    let actions = json!([
+        { "event": "VIEW" },
+        { "event": "EDIT", "when": owner_only },
+        { "event": "BOOM", "when": ["fn", "row", ["no-such-operator-anywhere", "@row"]] },
+        { "event": "ONE", "when": ["fn", "row", 1] },
+        { "event": "RAW", "when": ["=", 1, 1] },
+        { "event": "CFG", "when": config_gate }
+    ])
+    .to_string();
+    let alice = json!({ "user": { "id": "u-alice", "role": "member" }, "config": { "mode": "edit" } }).to_string();
+    let own = pj(&row_actions_shown(&actions, &json!({ "ownerId": "u-alice" }).to_string(), &alice).unwrap());
+    assert_eq!(own, json!([true, true, false, false, false, true]), "a failing, non-boolean or malformed `when` hides");
+    let other = pj(&row_actions_shown(&actions, &json!({ "ownerId": "u-bob" }).to_string(), "{}").unwrap());
+    assert_eq!(other, json!([true, false, false, false, false, false]), "control: anonymous viewer, no config");
+
+    let row = json!({ "id": "r1", "ownerId": "u-alice" }).to_string();
+    let declared = json!({ "payload": ["fn", "row", { "owner": ["object/get", "@row", "ownerId"], "by": "@user.id" }] }).to_string();
+    let payload = pj(&row_action_payload(&declared, &row, &alice).unwrap());
+    assert_eq!(payload["kind"], "value");
+    assert_eq!(payload["value"]["id"], "r1");
+    assert_eq!(payload["value"]["owner"], "u-alice");
+    assert_eq!(payload["value"]["by"], "u-alice");
+    let broken = json!({ "payload": ["fn", "row", 3] }).to_string();
+    assert_eq!(pj(&row_action_payload(&broken, &row, &alice).unwrap())["kind"], "error", "no silent id-and-row fallback");
+    assert_eq!(pj(&row_action_payload("{}", &row, &alice).unwrap())["value"]["id"], "r1", "control: no declared payload");
+
+    let lambda = json!(["fn", "row", ["str/concat", "/items/", ["object/get", "@row", "id"]]]).to_string();
+    assert_eq!(pj(&row_action_route(&lambda, &row, &alice).unwrap()), json!({ "kind": "value", "value": "/items/r1" }));
+    assert_eq!(pj(&row_action_route("\"/items\"", &row, &alice).unwrap())["value"], "/items");
+    let not_string = json!(["fn", "row", 3]).to_string();
+    assert_eq!(pj(&row_action_route(&not_string, &row, &alice).unwrap())["kind"], "error");
 }

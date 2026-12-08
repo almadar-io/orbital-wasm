@@ -1320,6 +1320,24 @@ pub fn evaluate_guards(context_json: &str, guards_json: &str) -> Result<String, 
     api::evaluate_guards(context_json, guards_json).map_err(js)
 }
 
+/// Whether each row action is drawn for a row, by the kernel (`boolean[]` as JSON).
+#[wasm_bindgen(js_name = rowActionsShown)]
+pub fn row_actions_shown(actions_json: &str, row_json: &str, bindings_json: &str) -> Result<String, JsError> {
+    api::row_actions_shown(actions_json, row_json, bindings_json).map_err(js)
+}
+
+/// A row action's event payload, by the kernel (`RowActionOutcomeWire` as JSON).
+#[wasm_bindgen(js_name = rowActionPayload)]
+pub fn row_action_payload(action_json: &str, row_json: &str, bindings_json: &str) -> Result<String, JsError> {
+    api::row_action_payload(action_json, row_json, bindings_json).map_err(js)
+}
+
+/// A row action's resolved destination, by the kernel (`RowActionOutcomeWire` as JSON).
+#[wasm_bindgen(js_name = rowActionRoute)]
+pub fn row_action_route(destination_json: &str, row_json: &str, bindings_json: &str) -> Result<String, JsError> {
+    api::row_action_route(destination_json, row_json, bindings_json).map_err(js)
+}
+
 /// One expression with its trace (`EvalTracedWire` as JSON).
 #[wasm_bindgen(js_name = evaluateTraced)]
 pub fn evaluate_traced(context_json: &str, expression_json: &str) -> Result<String, JsError> {
