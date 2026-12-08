@@ -466,16 +466,27 @@ impl KernelApi {
         self.trace.set_cost(on);
     }
 
-    /// The items recorded since the last take, each as `{ plain, costed? }`: the view a stream without cost reads and,
-    /// for a measured dispatch, the view a cost stream reads.
+    /// Record each dispatch's seeds as replay steps while on (EXEC-DIST-14).
+    pub fn set_trace_steps(&self, on: bool) {
+        self.trace.set_steps(on);
+    }
+
+    /// The items recorded since the last take, each as `{ plain, costed?, steps? }`: the view a stream without cost
+    /// reads, for a measured dispatch the view a cost stream reads, and the dispatch's replay steps for a steps stream.
     pub fn take_trace_views(&self) -> Result<String, String> {
         let views: Vec<serde_json::Value> = self
             .trace
             .take_views()
             .into_iter()
-            .map(|v| match v.costed {
-                Some(costed) => serde_json::json!({ "plain": v.plain, "costed": costed }),
-                None => serde_json::json!({ "plain": v.plain }),
+            .map(|v| {
+                let mut view = serde_json::json!({ "plain": v.plain });
+                if let Some(costed) = v.costed {
+                    view["costed"] = costed;
+                }
+                if let Some(steps) = v.steps {
+                    view["steps"] = steps;
+                }
+                view
             })
             .collect();
         serde_json::to_string(&views).map_err(|e| format!("trace items: {e}"))
