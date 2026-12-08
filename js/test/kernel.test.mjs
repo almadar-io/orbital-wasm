@@ -50,7 +50,6 @@ function run(script) {
       case 'apply':
         return attempt(() => json(kernel.applyServerResponse(text(s.response), text(s.alreadyDelivered))));
       case 'restore':
-        return attempt(() => json(kernel.restore(s.trait, entity, text(s.snapshot))));
       case 'abandon':
         return null;
       case 'tick':
@@ -109,7 +108,7 @@ function resolveHeld(v, held) {
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, resolveHeld(x, held)]));
 }
 
-for (const name of ['basic-entity', 'tick-counter', 'entity-rerender', 'rollback', 'two-orbital-chore', 'two-orbital-task']) {
+for (const name of ['basic-entity', 'tick-counter', 'entity-rerender', 'two-orbital-chore', 'two-orbital-task']) {
   test(`${name} matches the C-ABI golden`, () => {
     const script = readJson(join(embed, 'scripts', `${name}.json`));
     const golden = readJson(join(embed, 'golden', `${name}.json`));
@@ -120,9 +119,9 @@ for (const name of ['basic-entity', 'tick-counter', 'entity-rerender', 'rollback
 }
 
 test('control: a changed step breaks the golden', () => {
-  const script = readJson(join(embed, 'scripts', 'rollback.json'));
-  const golden = readJson(join(embed, 'golden', 'rollback.json'));
-  script.steps[2].event = 'INIT';
+  const script = readJson(join(embed, 'scripts', 'basic-entity.json'));
+  const golden = readJson(join(embed, 'golden', 'basic-entity.json'));
+  script.steps[5].event = 'INIT';
   assert.notDeepEqual(run(script), golden);
 });
 

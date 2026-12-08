@@ -204,7 +204,7 @@ impl KernelApi {
                 }
                 _ => HashSet::new(),
             };
-            self.json(&self.embedded().apply_server_response_since(&response, &already, None)?)
+            self.json(&self.embedded().apply_server_response_since(&response, &already)?)
         })())
     }
 
@@ -286,18 +286,6 @@ impl KernelApi {
     /// The resync this client owes now (a `FramesResync` as JSON), or `None`: asked after each `end_flight`.
     pub fn frames_resync(&self) -> Result<Option<String>, String> {
         self.record(self.embedded().frames_resync().map(|resync| self.json(&resync)).transpose())
-    }
-
-    pub fn restore(
-        &self,
-        trait_name: &str,
-        entity_id: Option<&str>,
-        snapshot_json: &str,
-    ) -> Result<String, String> {
-        self.record((|| {
-            let snapshot: TraitSnapshot = parse(snapshot_json, "snapshot_json")?;
-            self.json(&self.embedded().restore(trait_name, entity_id, snapshot))
-        })())
     }
 
     pub fn tick(

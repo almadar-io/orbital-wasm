@@ -328,17 +328,6 @@ impl Kernel {
             .map_err(js))
     }
 
-    pub fn restore(
-        &self,
-        trait_name: &str,
-        entity_id: Option<String>,
-        snapshot_json: &str,
-    ) -> Result<String, JsError> {
-        self.pumped(self.api
-            .restore(trait_name, entity_id.as_deref(), snapshot_json)
-            .map_err(js))
-    }
-
     pub fn tick(
         &self,
         trait_name: &str,

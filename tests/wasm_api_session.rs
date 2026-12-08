@@ -41,7 +41,6 @@ fn step(kernel: &KernelApi, step: &Value) -> Value {
             &text("response"),
             Some(&text("alreadyDelivered")),
         )),
-        "restore" => reported(kernel.restore(s("trait"), entity, &text("snapshot"))),
         "tick" => reported(kernel.tick(s("trait"), s("tick"), entity)),
         "frame" => match kernel.frame(step["nowMs"].as_u64().unwrap()) {
             Ok(None) => Value::Null,
@@ -129,7 +128,7 @@ fn every_script_matches_the_c_abi_golden() {
         .map(|e| e.unwrap().path())
         .collect();
     scripts.sort();
-    assert_eq!(scripts.len(), 6);
+    assert_eq!(scripts.len(), 5);
     let update = std::env::var("ORB_UPDATE_EMBED_GOLDEN").is_ok();
     for path in scripts {
         let script = read_json(&path);
@@ -155,9 +154,9 @@ fn every_script_matches_the_c_abi_golden() {
 
 #[test]
 fn control_a_changed_step_breaks_the_golden() {
-    let mut script = read_json(&embed_dir().join("scripts/rollback.json"));
-    let golden = read_json(&embed_dir().join("golden/rollback.json"));
-    script["steps"][2]["event"] = json!("INIT");
+    let mut script = read_json(&embed_dir().join("scripts/basic-entity.json"));
+    let golden = read_json(&embed_dir().join("golden/basic-entity.json"));
+    script["steps"][5]["event"] = json!("INIT");
     assert_ne!(Value::Array(run_script(&script)), golden);
 }
 
@@ -737,7 +736,7 @@ fn greeting_schema() -> String {
             "name": "Home",
             "entity": { "name": "HomeView", "persistence": "runtime", "fields": [{ "name": "id", "type": "string" }] },
             "traits": [{
-                "name": "HomePage", "linkedEntity": "HomeView",
+                "name": "HomePage", "linkedEntity": "HomeView", "dispatch": "client",
                 "stateMachine": {
                     "states": [{ "name": "idle", "isInitial": true }],
                     "transitions": [{ "from": "idle", "to": "idle", "event": "INIT",
@@ -771,7 +770,7 @@ fn sign_out_schema(sites: Value, effects: Value) -> String {
             "name": "Home",
             "entity": { "name": "HomeView", "persistence": "runtime", "fields": [{ "name": "id", "type": "string" }] },
             "traits": [{
-                "name": "Chrome", "linkedEntity": "HomeView",
+                "name": "Chrome", "linkedEntity": "HomeView", "dispatch": "client",
                 "stateMachine": {
                     "states": [{ "name": "idle", "isInitial": true }],
                     "transitions": [{ "from": "idle", "to": "idle", "event": "SIGN_OUT",
