@@ -445,7 +445,13 @@ impl Kernel {
         self.api.set_trace_cost(on);
     }
 
-    /// The items recorded since the last take, each `{ plain, costed? }` (EXEC-COST-1): a JSON array.
+    /// Record each dispatch's seeds as replay steps while on (EXEC-DIST-14).
+    #[wasm_bindgen(js_name = setTraceSteps)]
+    pub fn set_trace_steps(&self, on: bool) {
+        self.api.set_trace_steps(on);
+    }
+
+    /// The items recorded since the last take, each `{ plain, costed?, steps? }` (EXEC-COST-1, EXEC-DIST-14): a JSON array.
     #[wasm_bindgen(js_name = takeTraceViews)]
     pub fn take_trace_views(&self) -> Result<String, JsError> {
         self.api.take_trace_views().map_err(js)
