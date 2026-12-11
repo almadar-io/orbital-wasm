@@ -10,6 +10,7 @@ use orbital_core::runtime::kernel::request::RequestCaller;
 use orbital_core::runtime::kernel::EntryError;
 use orbital_core::runtime::TraitSnapshot;
 use orbital_core::{EventResponse, OrbitalSchema, Value};
+use orbital_core::program_ref::{HeldPrograms, ProgramDigest, ProgramRef};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -54,6 +55,23 @@ fn parse<T: serde::de::DeserializeOwned>(json: &str, what: &str) -> Result<T, St
     serde_json::from_str(json).map_err(|e| format!("parse {what}: {e}"))
 }
 
+/// The programs this module holds, by content hash: one table for every kernel opened in it.
+fn held_programs() -> &'static HeldPrograms {
+    static HELD: std::sync::OnceLock<HeldPrograms> = std::sync::OnceLock::new();
+    HELD.get_or_init(HeldPrograms::default)
+}
+
+/// The content hash of a program document, as the text a host sends in place of the program once this module holds it.
+pub fn program_digest(resolved_schema_json: &str) -> Result<String, String> {
+    let schema = parse_program(resolved_schema_json, "resolved schema")?;
+    ProgramDigest::of(&schema).map(|d| d.to_hex()).map_err(|e| e.to_string())
+}
+
+/// Whether this module holds the program with this hash.
+pub fn holds_program(digest: &str) -> bool {
+    ProgramDigest::from_hex(digest).is_some_and(|d| held_programs().get(&d).is_some())
+}
+
 /// A program document: its repeated parts may be written once (`$def`, `json_value::program_from_json`).
 fn parse_program(json: &str, what: &str) -> Result<OrbitalSchema, String> {
     orbital_core::json_value::program_from_json(json.as_bytes()).map_err(|e| format!("parse {what}: {e}"))
@@ -90,9 +108,24 @@ impl KernelApi {
         serde_json::Value::from(released).to_string()
     }
 
+    /// Boots a kernel from the whole program, which this module holds from now on so a later open can name it by its hash.
     pub fn new(resolved_schema_json: &str, client_id: &str) -> Result<Self, ApiError> {
         let schema: OrbitalSchema =
             parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
+        let schema = std::sync::Arc::new(schema);
+        held_programs().hold(std::sync::Arc::clone(&schema)).map_err(|e| ApiError::Marshal(e.to_string()))?;
+        Self::boot((*schema).clone(), client_id)
+    }
+
+    /// Boots a kernel from a program this module already holds, named by its hash (`program_digest`); a hash it does not
+    /// hold is refused `program-not-held`, and the host opens again with the whole program (G-ORBITAL-CORE-083).
+    pub fn new_held(digest: &str, client_id: &str) -> Result<Self, ApiError> {
+        let digest = ProgramDigest::from_hex(digest).ok_or_else(|| ApiError::Marshal(format!("program-digest: `{digest}` is not a program hash")))?;
+        let schema = ProgramRef::Held(digest).resolve(held_programs()).map_err(|e| ApiError::Marshal(e.to_string()))?;
+        Self::boot((*schema).clone(), client_id)
+    }
+
+    fn boot(schema: OrbitalSchema, client_id: &str) -> Result<Self, ApiError> {
         let port = orbital_core::client::ClientPort::new(schema, client_id)?;
         let trace = std::sync::Arc::new(orbital_core::runtime::dispatch_trace::TraceFeed::default());
         port.kernel().embedded().kernel().set_dispatch_observer(Some(std::sync::Arc::new(trace.observer())));
@@ -251,7 +284,7 @@ impl KernelApi {
 
     /// What to post when the host refuses a leg with `SESSION_ENDED`: a `ReseedPlan` as JSON from a `SessionHeld`.
     pub fn plan_reseed(&self, session_held_json: &str) -> Result<String, String> {
-        self.record(orbital_core::client::bridge::plans::reseed(&self.embedded(), session_held_json).and_then(|plan| self.json(&plan)))
+        self.record(self.topology().and_then(|topology| orbital_core::client::bridge::plans::reseed(&self.embedded(), session_held_json, topology).and_then(|plan| self.json(&plan))))
     }
 
     /// The `$FRAMES` request for a host that numbered `session`'s frames past version `since`.
@@ -746,6 +779,11 @@ impl ServerApi {
     /// Start a request against `orbital`; a `ServerProgressWire` as JSON.
     pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, ServerRefusal> {
         self.record(self.embedded.start_json(orbital, request_json))
+    }
+
+    /// [`Self::start`] for a client's request: the kernel admits only an event the client side can produce or a declared external input (G-CROSS-959).
+    pub fn start_client(&self, orbital: &str, request_json: &str) -> Result<String, ServerRefusal> {
+        self.record(self.embedded.start_client_json(orbital, request_json))
     }
 
     /// [`Self::start`] for a caller the request does not describe: `input` admits only a declared external input, `wire` is a browser's request, `client` is the door's stated `client` option, absent when it states none (G-CROSS-959).
@@ -1272,6 +1310,95 @@ pub fn host_ask_route(completion_json: &str, outcome_json: &str) -> Result<Optio
 pub fn locale_of_path(path: &str, locales_json: &str, viewer: Option<String>) -> Result<Option<String>, String> {
     let locales: Vec<String> = parse(locales_json, "locales_json")?;
     Ok(orbital_core::messages::viewer_locale_of_path(&locales, path, viewer.as_deref()).map(str::to_string))
+}
+
+/// A `kv/` ask checked by the kernel's own rules (`orbital_core::kv_wire`): `{"ok":{store,mode,action}}` or
+/// `{"error":{kind,message}}`. The browser host only stores.
+pub fn kv_check_request(op: &str, args_json: &str) -> Result<String, String> {
+    use orbital_core::kv_wire::{check_request, BatchOp, KvAction};
+    use orbital_core::runtime::os::OsOp;
+    let op = OsOp::from_name(op).ok_or_else(|| format!("kv_check_request: {op} is not an os/ operation"))?;
+    let args: Vec<orbital_core::Value> = parse(args_json, "args_json")?;
+    let out = match check_request(op, &args) {
+        Err(e) => serde_json::json!({ "error": { "kind": e.kind.as_str(), "message": e.message } }),
+        Ok(request) => {
+            let action = match request.action {
+                KvAction::Get { key } => serde_json::json!({ "kind": "get", "key": key }),
+                KvAction::Put { key, value } => {
+                    serde_json::json!({ "kind": "put", "key": key, "value": orbital_core::json_value::value_to_json(&value) })
+                }
+                KvAction::Delete { key } => serde_json::json!({ "kind": "delete", "key": key }),
+                KvAction::Scan { prefix, limit } => serde_json::json!({ "kind": "scan", "prefix": prefix, "limit": limit }),
+                KvAction::Batch(ops) => {
+                    let ops: Vec<serde_json::Value> = ops
+                        .into_iter()
+                        .map(|item| match item {
+                            BatchOp::Put(key, value) => serde_json::json!({
+                                "kind": "put", "key": key, "value": orbital_core::json_value::value_to_json(&value)
+                            }),
+                            BatchOp::Delete(key) => serde_json::json!({ "kind": "delete", "key": key }),
+                        })
+                        .collect();
+                    serde_json::json!({ "kind": "batch", "ops": ops })
+                }
+            };
+            let mode = match request.mode {
+                orbital_core::runtime::os_grants::KvMode::Read => "read",
+                orbital_core::runtime::os_grants::KvMode::Write => "write",
+            };
+            serde_json::json!({ "ok": { "store": request.store, "mode": mode, "action": action } })
+        }
+    };
+    Ok(out.to_string())
+}
+
+/// The entries (`{key,value}[]` as JSON) a scan returns: those under `prefix`, in UTF-8 byte order, cut to `limit`.
+pub fn kv_order_scan(entries_json: &str, prefix: &str, limit: Option<u32>) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        key: String,
+        value: orbital_core::Value,
+    }
+    let entries: Vec<Entry> = parse(entries_json, "entries_json")?;
+    let ordered = orbital_core::kv_wire::order_scan(
+        entries.into_iter().map(|e| (e.key, e.value)).collect(),
+        prefix,
+        limit.map(|n| n as usize),
+    );
+    let out: Vec<serde_json::Value> = ordered
+        .into_iter()
+        .map(|(key, value)| serde_json::json!({ "key": key, "value": orbital_core::json_value::value_to_json(&value) }))
+        .collect();
+    Ok(serde_json::Value::Array(out).to_string())
+}
+
+fn language(code: &str) -> Result<&'static orbital_core::i18n::lang::Lang, String> {
+    orbital_core::i18n::lang::all()
+        .iter()
+        .find(|l| l.code == code)
+        .ok_or_else(|| format!("language {code:?} is not installed"))
+}
+
+/// The tokens of a `.lolo` source (`LoloToken[]` as JSON); never fails, so an editor buffer mid-keystroke still lexes.
+pub fn lex_lolo(source: &str) -> Result<String, String> {
+    serde_json::to_string(&orbital_core::i18n::localize_lolo::lex(source)).map_err(|e| e.to_string())
+}
+
+/// An English `.lolo` source rendered in `lang`, formatting preserved byte for byte.
+pub fn localize_lolo(source: &str, lang: &str) -> Result<String, String> {
+    Ok(orbital_core::i18n::localize_lolo::localize_lolo_source(source, language(lang)?))
+}
+
+/// The English -> native word map of `lang` (an object as JSON): each entry the parser reads back as the same word.
+pub fn localize_map(lang: &str) -> Result<String, String> {
+    serde_json::to_string(&orbital_core::i18n::localize_lolo::localize_map(language(lang)?)).map_err(|e| e.to_string())
+}
+
+/// An English `.orb` document (JSON) rendered in `lang`.
+pub fn localize_orb(value_json: &str, lang: &str) -> Result<String, String> {
+    let mut value: serde_json::Value = parse(value_json, "value_json")?;
+    orbital_core::i18n::localize::localize_orb_value(&mut value, language(lang)?);
+    Ok(value.to_string())
 }
 
 /// The rows (`EntityRow[]` as JSON) that pass the `@read` policy and the call-site filter (each an `SExpr` or empty).

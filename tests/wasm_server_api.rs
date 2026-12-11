@@ -622,3 +622,36 @@ fn control_a_client_trait_completion_keeps_its_payload() {
     let api = ServerApi::new(&handoff_program().to_string()).unwrap();
     assert_eq!(progress(&api.browser_completion_payload("Painter", r#"{"text":"big"}"#).unwrap()), json!({ "text": "big" }));
 }
+
+#[test]
+fn kv_requests_are_checked_and_scans_ordered_by_the_kernel() {
+    use orbital_wasm::api::{kv_check_request, kv_order_scan};
+    let bad = kv_check_request("kv/get", r#"["../x","k"]"#).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&bad).unwrap()["error"]["kind"], "invalid");
+    let scan = kv_check_request("kv/scan", r#"["rows","p",2]"#).unwrap();
+    let scan: Value = serde_json::from_str(&scan).unwrap();
+    assert_eq!(scan["ok"]["mode"], "read");
+    assert_eq!(scan["ok"]["action"], json!({ "kind": "scan", "prefix": "p", "limit": 2 }));
+    let batch = kv_check_request("kv/batch", r#"["rows",[{"kind":"put","key":"a","value":1},{"kind":"delete","key":"b"}]]"#).unwrap();
+    let batch: Value = serde_json::from_str(&batch).unwrap();
+    assert_eq!(batch["ok"]["mode"], "write");
+    assert_eq!(batch["ok"]["action"]["ops"].as_array().unwrap().len(), 2);
+    let entries = r#"[{"key":"￿","value":1},{"key":"𐀀","value":2},{"key":"b","value":3},{"key":"a","value":4}]"#;
+    let ordered: Value = serde_json::from_str(&kv_order_scan(entries, "", Some(3)).unwrap()).unwrap();
+    let keys: Vec<&str> = ordered.as_array().unwrap().iter().map(|e| e["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, vec!["a", "b", "\u{FFFF}"]);
+}
+
+#[test]
+fn lolo_source_is_lexed_and_localized_by_the_kernel() {
+    use orbital_wasm::api::{lex_lolo, localize_lolo, localize_map, localize_orb};
+    let tokens: Value = serde_json::from_str(&lex_lolo("(set @entity.title \"x\")").unwrap()).unwrap();
+    assert!(tokens.as_array().unwrap().iter().any(|t| t["kind"] == "sigil" && t["text"] == "entity.title"));
+    let source = "app A \"1\"\n";
+    assert_eq!(localize_lolo(source, "en").unwrap(), source);
+    assert!(localize_lolo(source, "zz").is_err());
+    let map: Value = serde_json::from_str(&localize_map("en").unwrap()).unwrap();
+    assert_eq!(map["app"], "app");
+    let orb: Value = serde_json::from_str(&localize_orb(r#"{"orbitals":[]}"#, "en").unwrap()).unwrap();
+    assert_eq!(orb, json!({ "orbitals": [] }));
+}

@@ -93,6 +93,21 @@ pub struct Kernel {
 }
 
 impl Kernel {
+    fn booted(api: Result<KernelApi, api::ApiError>) -> Result<Kernel, JsError> {
+        api.inspect(|api| {
+            #[cfg(target_arch = "wasm32")]
+            api.set_cost_meter(browser_meter());
+            #[cfg(not(target_arch = "wasm32"))]
+            let _ = api;
+        })
+        .map(|api| Kernel {
+            api: std::rc::Rc::new(api),
+            gpu: std::cell::RefCell::new(None),
+            draining: std::rc::Rc::new(std::cell::Cell::new(false)),
+        })
+        .map_err(js)
+    }
+
     /// Start answering the held `gpu/` asks, one at a time in ask order, unless a drain is already running.
     fn pump(&self) {
         let Some((gpu, on_completion)) = self.gpu.borrow().clone() else {
@@ -141,19 +156,26 @@ impl Kernel {
     #[wasm_bindgen(constructor)]
     pub fn new(resolved_schema_json: &[u8], client_id: &str) -> Result<Kernel, JsError> {
         let resolved_schema_json = std::str::from_utf8(resolved_schema_json).map_err(|e| js(format!("resolved_schema_json: {e}")))?;
-        KernelApi::new(resolved_schema_json, client_id)
-            .inspect(|api| {
-                #[cfg(target_arch = "wasm32")]
-                api.set_cost_meter(browser_meter());
-                #[cfg(not(target_arch = "wasm32"))]
-                let _ = api;
-            })
-            .map(|api| Kernel {
-                api: std::rc::Rc::new(api),
-                gpu: std::cell::RefCell::new(None),
-                draining: std::rc::Rc::new(std::cell::Cell::new(false)),
-            })
-            .map_err(js)
+        Self::booted(KernelApi::new(resolved_schema_json, client_id))
+    }
+
+    /// A kernel for a program this module already holds, named by its hash (`programDigest`). A hash it does not hold
+    /// throws `program-not-held`: open again with the whole program.
+    #[wasm_bindgen(js_name = fromHeld)]
+    pub fn from_held(digest: &str, client_id: &str) -> Result<Kernel, JsError> {
+        Self::booted(KernelApi::new_held(digest, client_id))
+    }
+
+    /// The hash of a program document, to send in place of the program once `holdsProgram` answers true.
+    #[wasm_bindgen(js_name = programDigest)]
+    pub fn program_digest(resolved_schema_json: &[u8]) -> Result<String, JsError> {
+        let json = std::str::from_utf8(resolved_schema_json).map_err(|e| js(format!("resolved_schema_json: {e}")))?;
+        api::program_digest(json).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = holdsProgram)]
+    pub fn holds_program(digest: &str) -> bool {
+        api::holds_program(digest)
     }
 
     /// Post one `ClientIn` (JSON) into the client port; answers the input's number, which every `ClientOut` it causes carries.
@@ -1365,6 +1387,42 @@ pub fn host_ask_route(completion_json: &str, outcome_json: &str) -> Result<Optio
 #[wasm_bindgen(js_name = localeOfPath)]
 pub fn locale_of_path(path: &str, locales_json: &str, viewer: Option<String>) -> Result<Option<String>, JsError> {
     api::locale_of_path(path, locales_json, viewer).map_err(js)
+}
+
+/// A `kv/` ask checked by the kernel: `{"ok":{store,mode,action}}` or `{"error":{kind,message}}` as JSON text.
+#[wasm_bindgen(js_name = kvCheckRequest)]
+pub fn kv_check_request(op: &str, args_json: &str) -> Result<String, JsError> {
+    api::kv_check_request(op, args_json).map_err(js)
+}
+
+/// The entries a kv scan returns: under `prefix`, in UTF-8 byte order, cut to `limit`.
+#[wasm_bindgen(js_name = kvOrderScan)]
+pub fn kv_order_scan(entries_json: &str, prefix: &str, limit: Option<u32>) -> Result<String, JsError> {
+    api::kv_order_scan(entries_json, prefix, limit).map_err(js)
+}
+
+/// The tokens of a `.lolo` source as JSON text.
+#[wasm_bindgen(js_name = lexLolo)]
+pub fn lex_lolo(source: &str) -> Result<String, JsError> {
+    api::lex_lolo(source).map_err(js)
+}
+
+/// An English `.lolo` source rendered in `lang`.
+#[wasm_bindgen(js_name = localizeLolo)]
+pub fn localize_lolo(source: &str, lang: &str) -> Result<String, JsError> {
+    api::localize_lolo(source, lang).map_err(js)
+}
+
+/// The English -> native word map of `lang` as JSON text.
+#[wasm_bindgen(js_name = localizeMap)]
+pub fn localize_map(lang: &str) -> Result<String, JsError> {
+    api::localize_map(lang).map_err(js)
+}
+
+/// An English `.orb` document (JSON text) rendered in `lang`.
+#[wasm_bindgen(js_name = localizeOrb)]
+pub fn localize_orb(value_json: &str, lang: &str) -> Result<String, JsError> {
+    api::localize_orb(value_json, lang).map_err(js)
 }
 
 #[wasm_bindgen(js_name = mapListenPayload)]

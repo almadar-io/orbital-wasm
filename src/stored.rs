@@ -59,6 +59,10 @@ impl StoredServer {
         self.api.start(orbital, request_json)
     }
 
+    pub fn start_client(&self, orbital: &str, request_json: &str) -> Result<String, ServerRefusal> {
+        self.api.start_client(orbital, request_json)
+    }
+
     pub fn resume(&self, flight: u64, replies_json: &str) -> Result<String, ServerRefusal> {
         self.api.resume(flight, replies_json)
     }
@@ -129,6 +133,10 @@ impl ServerHandle {
 
     pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, ServerRefusal> {
         self.0.start(orbital, request_json)
+    }
+
+    pub fn start_client(&self, orbital: &str, request_json: &str) -> Result<String, ServerRefusal> {
+        self.0.start_client(orbital, request_json)
     }
 
     pub fn resume(&self, flight: u64, replies_json: &str) -> Result<String, ServerRefusal> {

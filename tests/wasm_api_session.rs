@@ -1463,3 +1463,53 @@ fn g_cross_1060_row_action_when_payload_and_route_are_the_kernels_verdicts() {
     let not_string = json!(["fn", "row", 3]).to_string();
     assert_eq!(pj(&row_action_route(&not_string, &row, &alice).unwrap())["kind"], "error");
 }
+
+fn program_named(name: &str) -> String {
+    let mut program = read_json(&embed_dir().join("resolved/basic-entity.json"));
+    program["name"] = json!(name);
+    program.to_string()
+}
+
+/// What a host sends to open `program`: its hash when the module holds it, else the program whole; a `program-not-held`
+/// refusal is answered by one more open with the whole program.
+fn opened(program: &str, sent: &mut Vec<&'static str>) -> Result<KernelApi, String> {
+    let digest = orbital_wasm::api::program_digest(program)?;
+    if orbital_wasm::api::holds_program(&digest) {
+        sent.push("held");
+        match KernelApi::new_held(&digest, "c") {
+            Ok(kernel) => return Ok(kernel),
+            Err(e) if e.to_string().starts_with("program-not-held") => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    sent.push("whole");
+    KernelApi::new(program, "c").map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_second_open_with_the_same_program_sends_its_hash_and_boots() {
+    let program = program_named("held-twice");
+    let mut sent = Vec::new();
+    opened(&program, &mut sent).unwrap();
+    opened(&program, &mut sent).unwrap();
+    assert_eq!(sent, ["whole", "held"]);
+}
+
+#[test]
+fn a_receiver_without_the_program_refuses_its_hash_and_the_whole_retry_boots() {
+    let program = program_named("never-opened");
+    let digest = orbital_wasm::api::program_digest(&program).unwrap();
+    let refused = KernelApi::new_held(&digest, "c").err().unwrap().to_string();
+    assert!(refused.starts_with("program-not-held"), "{refused}");
+    assert!(KernelApi::new(&program, "c").is_ok());
+    assert!(KernelApi::new_held(&digest, "c").is_ok(), "the whole open held it");
+    assert!(KernelApi::new_held("nothex", "c").is_err(), "control: text that is not a hash is refused");
+}
+
+#[test]
+fn control_a_changed_program_is_sent_whole() {
+    let mut sent = Vec::new();
+    opened(&program_named("changed-a"), &mut sent).unwrap();
+    opened(&program_named("changed-b"), &mut sent).unwrap();
+    assert_eq!(sent, ["whole", "whole"]);
+}
