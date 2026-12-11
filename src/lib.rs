@@ -829,6 +829,16 @@ impl Server {
         self.api.live_publish(item_json).map_err(js)
     }
 
+    #[wasm_bindgen(js_name = liveRelease)]
+    pub fn live_release(&self, item_json: &str) -> Result<String, JsError> {
+        self.api.live_release(item_json).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = liveDirectAnswered)]
+    pub fn live_direct_answered(&self, delta_json: &str) -> Result<String, JsError> {
+        self.api.live_direct_answered(delta_json).map_err(js)
+    }
+
     #[wasm_bindgen(js_name = resolveRows)]
     pub fn resolve_rows(
         &self,
@@ -1026,6 +1036,11 @@ impl Server {
     #[wasm_bindgen(js_name = setStateful)]
     pub fn set_stateful(&self, stateful: bool) {
         self.api.set_stateful(stateful);
+    }
+
+    #[wasm_bindgen(js_name = pendingBackgroundTicks)]
+    pub fn pending_background_ticks(&self) -> Result<String, JsError> {
+        self.api.pending_background_ticks().map_err(js)
     }
 
     #[wasm_bindgen(js_name = declaresTicks)]

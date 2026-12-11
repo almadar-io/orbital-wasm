@@ -776,6 +776,16 @@ impl ServerApi {
         self.record(self.embedded.live_publish(item_json))
     }
 
+    /// [`Self::live_publish`] in frame-version order; answers `{ items, streams }` as JSON.
+    pub fn live_release(&self, item_json: &str) -> Result<String, String> {
+        self.record(self.embedded.live_release(item_json))
+    }
+
+    /// A response with frames `delta_json` was answered straight to its tab: its session's waiting pushes are released.
+    pub fn live_direct_answered(&self, delta_json: &str) -> Result<String, String> {
+        self.record(self.embedded.live_direct_answered(delta_json))
+    }
+
     /// Start a request against `orbital`; a `ServerProgressWire` as JSON.
     pub fn start(&self, orbital: &str, request_json: &str) -> Result<String, ServerRefusal> {
         self.record(self.embedded.start_json(orbital, request_json))
@@ -1031,6 +1041,20 @@ impl ServerApi {
     /// This host holds the circuit state: a client's copy is taken only on a delegated leg.
     pub fn set_stateful(&self, stateful: bool) {
         self.embedded.set_stateful(stateful);
+    }
+
+    /// The `(trait, tick)` pairs a `[background]` tick naming its states is waiting on, as `[{trait, tick}]` JSON: the trait's
+    /// instance is in one of them, so the tick will fire (EXEC-INBOUND awaited answer).
+    pub fn pending_background_ticks(&self) -> Result<String, String> {
+        let pending: Vec<serde_json::Value> = self
+            .embedded
+            .kernel()
+            .program_turn()
+            .pending_background_ticks()
+            .into_iter()
+            .map(|(trait_name, tick)| serde_json::json!({ "trait": trait_name, "tick": tick }))
+            .collect();
+        self.record(to_json(&pending))
     }
 
     /// Whether the program declares any tick.
