@@ -1513,3 +1513,72 @@ fn control_a_changed_program_is_sent_whole() {
     opened(&program_named("changed-b"), &mut sent).unwrap();
     assert_eq!(sent, ["whole", "whole"]);
 }
+
+/// G-ORBITAL-CORE-083 codec measurement over the kernel-to-host wire of the scripted sessions (mount, events, ticks,
+/// frames, and the versioned frame log): JSON against CBOR, bytes and encode/decode time.
+#[test]
+#[ignore = "a measurement, not a check: run it with --ignored --nocapture"]
+fn measure_json_against_cbor_on_the_session_wire() {
+    const ROUNDS: u32 = 500;
+    let mut scripts: Vec<PathBuf> = std::fs::read_dir(embed_dir().join("scripts")).unwrap().map(|e| e.unwrap().path()).collect();
+    scripts.sort();
+    let mut messages: Vec<Value> = Vec::new();
+    for path in scripts {
+        let script = read_json(&path);
+        let schema = std::fs::read_to_string(embed_dir().join("resolved").join(format!("{}.json", script["schema"].as_str().unwrap()))).unwrap();
+        let kernel = KernelApi::new(&schema, script["clientId"].as_str().unwrap()).unwrap();
+        for s in script["steps"].as_array().unwrap() {
+            let answer = step(&kernel, s);
+            if matches!(s["op"].as_str().unwrap(), "dispatch" | "apply" | "tick" | "frame" | "snapshot") && !answer.is_null() {
+                messages.push(answer);
+            }
+        }
+        messages.push(parsed(&kernel.frames_since(0).unwrap()));
+    }
+    let json: Vec<Vec<u8>> = messages.iter().map(|m| serde_json::to_vec(m).unwrap()).collect();
+    let cbor: Vec<Vec<u8>> = messages
+        .iter()
+        .map(|m| {
+            let mut out = Vec::new();
+            ciborium::into_writer(m, &mut out).unwrap();
+            out
+        })
+        .collect();
+    for (bytes, message) in cbor.iter().zip(&messages) {
+        assert_eq!(&ciborium::from_reader::<Value, _>(bytes.as_slice()).unwrap(), message, "CBOR reads back the message");
+    }
+
+    let timed = |run: &dyn Fn()| {
+        let start = std::time::Instant::now();
+        for _ in 0..ROUNDS {
+            run();
+        }
+        start.elapsed() / ROUNDS
+    };
+    let json_encode = timed(&|| {
+        for m in &messages {
+            std::hint::black_box(serde_json::to_vec(m).unwrap());
+        }
+    });
+    let cbor_encode = timed(&|| {
+        for m in &messages {
+            let mut out = Vec::new();
+            ciborium::into_writer(m, &mut out).unwrap();
+            std::hint::black_box(out);
+        }
+    });
+    let json_decode = timed(&|| {
+        for bytes in &json {
+            std::hint::black_box(serde_json::from_slice::<Value>(bytes).unwrap());
+        }
+    });
+    let cbor_decode = timed(&|| {
+        for bytes in &cbor {
+            std::hint::black_box(ciborium::from_reader::<Value, _>(bytes.as_slice()).unwrap());
+        }
+    });
+    let total = |wire: &[Vec<u8>]| wire.iter().map(Vec::len).sum::<usize>();
+    println!("messages: {}", messages.len());
+    println!("json: {} bytes, encode {json_encode:?}, decode {json_decode:?}", total(&json));
+    println!("cbor: {} bytes, encode {cbor_encode:?}, decode {cbor_decode:?}", total(&cbor));
+}

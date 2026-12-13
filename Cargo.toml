@@ -36,4 +36,5 @@ orbital-core = { git = "https://github.com/almadar-io/orbital-core", branch = "m
 orbital-canvas = { git = "https://github.com/almadar-io/orbital-canvas", branch = "main", default-features = false }
 
 [dev-dependencies]
+ciborium = "0.2"
 orbital-lolo = { git = "https://github.com/almadar-io/orbital-lolo", branch = "main" }

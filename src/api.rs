@@ -1111,7 +1111,7 @@ pub fn parse_event_request(payload_json: &str, options_json: &str) -> Result<Str
 /// Whether the Chrome match pattern `pattern` matches `url`.
 pub fn event_wires(schema_json: &str) -> Result<String, String> {
     let schema: OrbitalSchema = parse(schema_json, "schema_json")?;
-    to_json(&orbital_core::event_wires::event_wires(&schema))
+    to_json(&orbital_core::event_wires::event_wires(&schema).map_err(|e| e.to_string())?)
 }
 
 pub fn skin_world_matrices(bones_json: &str, pose_json: &str) -> Result<String, String> {
