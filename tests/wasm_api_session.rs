@@ -1619,3 +1619,59 @@ fn measure_the_client_program_start() {
     KernelApi::new(text, "measure").unwrap();
     timed("whole kernel_new", started);
 }
+
+#[test]
+#[ignore = "K7 measurement: JSON vs CBOR on the frame wire; run by name, prints bytes and timings"]
+fn k7_frame_wire_json_vs_cbor_size_and_time() {
+    let mut scripts: Vec<PathBuf> = std::fs::read_dir(embed_dir().join("scripts"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    scripts.sort();
+    let deltas: Vec<Value> = scripts
+        .iter()
+        .flat_map(|p| run_script(&read_json(p)))
+        .filter(|v| !v.is_null())
+        .collect();
+    assert!(!deltas.is_empty());
+    let json_bytes: Vec<Vec<u8>> = deltas.iter().map(|d| serde_json::to_vec(d).unwrap()).collect();
+    let cbor_bytes: Vec<Vec<u8>> = deltas
+        .iter()
+        .map(|d| {
+            let mut out = Vec::new();
+            ciborium::into_writer(d, &mut out).unwrap();
+            out
+        })
+        .collect();
+    for ((d, j), c) in deltas.iter().zip(&json_bytes).zip(&cbor_bytes) {
+        assert_eq!(&serde_json::from_slice::<Value>(j).unwrap(), d);
+        assert_eq!(&ciborium::from_reader::<Value, _>(c.as_slice()).unwrap(), d);
+    }
+    let iterations = 1_000;
+    let t = std::time::Instant::now();
+    for _ in 0..iterations {
+        for d in &deltas {
+            let b = serde_json::to_vec(d).unwrap();
+            let back: Value = serde_json::from_slice(&b).unwrap();
+            std::hint::black_box(back);
+        }
+    }
+    let json_time = t.elapsed();
+    let t = std::time::Instant::now();
+    for _ in 0..iterations {
+        for d in &deltas {
+            let mut b = Vec::new();
+            ciborium::into_writer(d, &mut b).unwrap();
+            let back: Value = ciborium::from_reader(b.as_slice()).unwrap();
+            std::hint::black_box(back);
+        }
+    }
+    let cbor_time = t.elapsed();
+    eprintln!(
+        "K7 deltas={} json_bytes={} cbor_bytes={}",
+        deltas.len(),
+        json_bytes.iter().map(Vec::len).sum::<usize>(),
+        cbor_bytes.iter().map(Vec::len).sum::<usize>()
+    );
+    eprintln!("K7 encode+decode x{iterations}: json={json_time:?} cbor={cbor_time:?}");
+}
