@@ -1582,3 +1582,40 @@ fn measure_json_against_cbor_on_the_session_wire() {
     println!("json: {} bytes, encode {json_encode:?}, decode {json_decode:?}", total(&json));
     println!("cbor: {} bytes, encode {cbor_encode:?}, decode {cbor_decode:?}", total(&cbor));
 }
+
+/// G-CROSS-1067: where a client kernel's start goes for a real program, and what a binary form would save.
+/// `ORB_MEASURE_PROGRAM` names the client program to read.
+#[test]
+#[ignore = "a measurement, not a check: run it with --ignored --nocapture"]
+fn measure_the_client_program_start() {
+    use orbital_core::program_ref::ProgramDigest;
+    use orbital_core::OrbitalSchema;
+
+    let Ok(path) = std::env::var("ORB_MEASURE_PROGRAM") else { return };
+    let text = std::fs::read(path).unwrap();
+    let timed = |label: &str, started: std::time::Instant| println!("{label}: {:?}", started.elapsed());
+
+    let started = std::time::Instant::now();
+    let schema: OrbitalSchema = orbital_core::json_value::program_from_json(&text).unwrap();
+    timed("json read", started);
+    let started = std::time::Instant::now();
+    ProgramDigest::of(&schema).unwrap();
+    timed("digest", started);
+    let started = std::time::Instant::now();
+    let copy = schema.clone();
+    timed("clone", started);
+    let mut cbor = Vec::new();
+    ciborium::into_writer(&copy, &mut cbor).unwrap();
+    println!("json bytes: {}, cbor bytes: {}", text.len(), cbor.len());
+    let started = std::time::Instant::now();
+    let read = ciborium::from_reader::<OrbitalSchema, _>(cbor.as_slice());
+    timed("cbor read", started);
+    match read {
+        Ok(read) => assert_eq!(ProgramDigest::of(&read).unwrap(), ProgramDigest::of(&schema).unwrap(), "CBOR is lossless"),
+        Err(error) => println!("cbor does not read back: {error}"),
+    }
+    let started = std::time::Instant::now();
+    let text = std::str::from_utf8(&text).unwrap();
+    KernelApi::new(text, "measure").unwrap();
+    timed("whole kernel_new", started);
+}

@@ -113,7 +113,7 @@ impl KernelApi {
         let schema: OrbitalSchema =
             parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
         let schema = std::sync::Arc::new(schema);
-        held_programs().hold(std::sync::Arc::clone(&schema)).map_err(|e| ApiError::Marshal(e.to_string()))?;
+        held_programs().hold_unhashed(std::sync::Arc::clone(&schema));
         Self::boot((*schema).clone(), client_id)
     }
 
