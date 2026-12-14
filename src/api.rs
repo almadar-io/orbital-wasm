@@ -752,9 +752,9 @@ impl ServerApi {
         })())
     }
 
-    /// The `program/live` frame of one item (`LiveBroadcastItem` JSON).
+    /// The `program/live` value of one item (`LiveBroadcastItem` JSON), with its feed text.
     pub fn live_frame(&self, item_json: &str) -> Result<String, String> {
-        self.record(orbital_core::runtime::kernel::RuntimeKernel::live_frame_json(item_json))
+        self.record(self.embedded.kernel().live_frame_json(item_json))
     }
 
     /// Open a live stream of `client`, resumed after the frame `since` names; answers the stream's id.
