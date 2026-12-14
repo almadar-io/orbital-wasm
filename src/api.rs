@@ -45,6 +45,16 @@ pub struct KernelApi {
     blobs: Mutex<orbital_core::blobs::Blobs>,
     /// What the host declared in its `/register` answer; stateless until it has.
     topology: Mutex<orbital_core::client::bridge::HostTopology>,
+    /// The program this kernel runs, as the module's table holds it: while any kernel holds it, the table keeps it.
+    program: Option<std::sync::Arc<OrbitalSchema>>,
+}
+
+impl Drop for KernelApi {
+    /// The table lets go of a program no kernel runs any more (G-ORBITAL-CORE-377).
+    fn drop(&mut self) {
+        self.program = None;
+        held_programs().release_unrun();
+    }
 }
 
 fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
@@ -114,7 +124,7 @@ impl KernelApi {
             parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
         let schema = std::sync::Arc::new(schema);
         held_programs().hold_unhashed(std::sync::Arc::clone(&schema));
-        Self::boot((*schema).clone(), client_id)
+        Self::boot(schema, client_id)
     }
 
     /// Boots a kernel from a program this module already holds, named by its hash (`program_digest`); a hash it does not
@@ -122,11 +132,11 @@ impl KernelApi {
     pub fn new_held(digest: &str, client_id: &str) -> Result<Self, ApiError> {
         let digest = ProgramDigest::from_hex(digest).ok_or_else(|| ApiError::Marshal(format!("program-digest: `{digest}` is not a program hash")))?;
         let schema = ProgramRef::Held(digest).resolve(held_programs()).map_err(|e| ApiError::Marshal(e.to_string()))?;
-        Self::boot((*schema).clone(), client_id)
+        Self::boot(schema, client_id)
     }
 
-    fn boot(schema: OrbitalSchema, client_id: &str) -> Result<Self, ApiError> {
-        let port = orbital_core::client::ClientPort::new(schema, client_id)?;
+    fn boot(program: std::sync::Arc<OrbitalSchema>, client_id: &str) -> Result<Self, ApiError> {
+        let port = orbital_core::client::ClientPort::new((*program).clone(), client_id)?;
         let trace = std::sync::Arc::new(orbital_core::runtime::dispatch_trace::TraceFeed::default());
         port.kernel().embedded().kernel().set_dispatch_observer(Some(std::sync::Arc::new(trace.observer())));
         Ok(Self {
@@ -136,6 +146,7 @@ impl KernelApi {
             held: Mutex::new(orbital_core::held_values::HeldValues::new()),
             blobs: Mutex::new(orbital_core::blobs::Blobs::new()),
             topology: Mutex::new(Default::default()),
+            program: Some(program),
         })
     }
 

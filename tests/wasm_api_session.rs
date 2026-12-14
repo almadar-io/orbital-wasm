@@ -1490,9 +1490,18 @@ fn opened(program: &str, sent: &mut Vec<&'static str>) -> Result<KernelApi, Stri
 fn a_second_open_with_the_same_program_sends_its_hash_and_boots() {
     let program = program_named("held-twice");
     let mut sent = Vec::new();
-    opened(&program, &mut sent).unwrap();
+    let _running = opened(&program, &mut sent).unwrap();
     opened(&program, &mut sent).unwrap();
     assert_eq!(sent, ["whole", "held"]);
+}
+
+#[test]
+fn a_closed_kernels_program_is_let_go_so_its_next_open_sends_it_whole() {
+    let program = program_named("closed-then-reopened");
+    let mut sent = Vec::new();
+    drop(opened(&program, &mut sent).unwrap());
+    opened(&program, &mut sent).unwrap();
+    assert_eq!(sent, ["whole", "whole"], "G-ORBITAL-CORE-377: the module keeps a program only while a kernel runs it");
 }
 
 #[test]
@@ -1501,7 +1510,7 @@ fn a_receiver_without_the_program_refuses_its_hash_and_the_whole_retry_boots() {
     let digest = orbital_wasm::api::program_digest(&program).unwrap();
     let refused = KernelApi::new_held(&digest, "c").err().unwrap().to_string();
     assert!(refused.starts_with("program-not-held"), "{refused}");
-    assert!(KernelApi::new(&program, "c").is_ok());
+    let _running = KernelApi::new(&program, "c").unwrap();
     assert!(KernelApi::new_held(&digest, "c").is_ok(), "the whole open held it");
     assert!(KernelApi::new_held("nothex", "c").is_err(), "control: text that is not a hash is refused");
 }
