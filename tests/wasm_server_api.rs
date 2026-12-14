@@ -655,3 +655,47 @@ fn lolo_source_is_lexed_and_localized_by_the_kernel() {
     let orb: Value = serde_json::from_str(&localize_orb(r#"{"orbitals":[]}"#, "en").unwrap()).unwrap();
     assert_eq!(orb, json!({ "orbitals": [] }));
 }
+
+#[test]
+fn inbound_step_waits_on_the_clock_only_while_a_background_tick_runs_and_the_hook_is_unanswered() {
+    let route = json!({ "name": "hook", "orbital": "Main", "trait": "Draft", "event": "SAVE", "answer": "HOOK_DONE" });
+    let step = |api: &ServerApi, emitted: Value| -> Value {
+        serde_json::from_str(&api.inbound_step(&json!({ "route": route, "emitted": emitted }).to_string(), 0).unwrap()).unwrap()
+    };
+    let mut program = schema();
+    program["orbitals"][0]["traits"][0]["ticks"] = json!([{ "name": "poll", "interval": 1000, "runsInBackground": true, "appliesTo": ["saved"], "effects": [] }]);
+    let (server, _cache) = stored(&program);
+    assert_eq!(progress(&server.start("Main", &save()).unwrap())["status"], "done", "the hook's event leaves Draft in saved");
+    server.api().drive_due(0).unwrap();
+    let waiting = step(server.api(), json!([]));
+    assert!(waiting["wakeInMs"].as_u64().is_some_and(|ms| ms > 0), "unanswered with a background tick in its state: {waiting}");
+    let answered = step(server.api(), json!([{ "event": "HOOK_DONE", "payload": { "ok": true } }]));
+    assert!(answered.get("answer").is_some(), "the answer event ends the wait: {answered}");
+    let (quiet, _) = stored(&schema());
+    assert_eq!(progress(&quiet.start("Main", &save()).unwrap())["status"], "done");
+    assert!(step(quiet.api(), json!([])).get("answer").is_some(), "control: no background tick, nothing to wait for");
+}
+
+#[test]
+fn drive_due_hands_a_due_tick_as_its_run_tick_request_once_at_its_instant() {
+    let mut program = schema();
+    program["orbitals"][0]["traits"][0]["ticks"] = json!([{ "name": "beat", "interval": 1000, "runsInBackground": true, "effects": [] }]);
+    let api = ServerApi::new(&program.to_string()).unwrap();
+    let drive = |now: u64| -> Value { serde_json::from_str(&api.drive_due(now).unwrap()).unwrap() };
+    let none = |driven: &Value| driven["requests"].as_object().unwrap().values().all(|list| list.as_array().unwrap().is_empty());
+    assert!(none(&drive(0)), "the first pass only captures the phase");
+    let first = api.next_wake_in_ms(0).expect("a declared tick names when it is due");
+    assert!(first > 0, "control: the tick is not due at the phase");
+    assert!(none(&drive(first - 1)), "nothing before its instant");
+    let due = drive(first);
+    let requests = due["requests"]["Main"].as_array().expect("the tick's orbital keys its request");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["event"], json!(orbital_core::tick_event_key("beat")));
+    assert_eq!(requests[0]["runTick"], json!({ "trait": "Draft", "tick": "beat" }));
+    assert_eq!(requests[0]["targetTrait"], json!("Draft"));
+    assert!(none(&drive(first)), "fired once");
+    let gap = api.next_wake_in_ms(first).expect("the tick names its next instant");
+    assert!(gap > 0, "control: the next firing is ahead");
+    assert!(none(&drive(first + gap - 1)), "nothing before its next instant");
+    assert_eq!(drive(first + gap)["requests"]["Main"].as_array().map(Vec::len), Some(1), "due again at its instant");
+}

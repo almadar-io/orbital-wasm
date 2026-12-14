@@ -1028,6 +1028,16 @@ impl Server {
         self.api.wake(now_ms.max(0.0) as u64).map_err(js)
     }
 
+    #[wasm_bindgen(js_name = driveDue)]
+    pub fn drive_due(&self, now_ms: f64) -> Result<String, JsError> {
+        self.api.drive_due(now_ms.max(0.0) as u64).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = inboundStep)]
+    pub fn inbound_step(&self, step_json: &str, now_ms: f64) -> Result<String, JsError> {
+        self.api.inbound_step(step_json, now_ms.max(0.0) as u64).map_err(js)
+    }
+
     #[wasm_bindgen(js_name = nextWakeInMs)]
     pub fn next_wake_in_ms(&self, now_ms: f64) -> Option<f64> {
         self.api.next_wake_in_ms(now_ms.max(0.0) as u64).map(|ms| ms as f64)

@@ -1033,6 +1033,17 @@ impl ServerApi {
         self.record(to_json(&self.embedded.wake(now_ms)))
     }
 
+    /// One drive of the program's clock at monotonic `now_ms` (`EmbeddedServer::drive_due`), as `DriveDue` JSON: the `runTick`
+    /// requests due by orbital, the relayed items, the released completions and the next wake.
+    pub fn drive_due(&self, now_ms: u64) -> Result<String, String> {
+        self.record(self.embedded.drive_due_json(now_ms))
+    }
+
+    /// Where an inbound delivery stands (`EmbeddedServer::inbound_step_json`): `{ answer }` or `{ wakeInMs }`.
+    pub fn inbound_step(&self, step_json: &str, now_ms: u64) -> Result<String, String> {
+        self.record(self.embedded.inbound_step_json(step_json, now_ms))
+    }
+
     /// How long after monotonic `now_ms` the host wakes the clock next; `None` while nothing is ever due.
     pub fn next_wake_in_ms(&self, now_ms: u64) -> Option<u64> {
         self.embedded.next_wake_in_ms(now_ms)

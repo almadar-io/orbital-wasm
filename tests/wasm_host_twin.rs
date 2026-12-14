@@ -4,7 +4,7 @@
 //! compares it; a difference is a host defect (CLAUDE.md rule 8), never the scenario's.
 
 use orbital_core::effects::response::{EventRequest, EventResponse};
-use orbital_core::effects::{ClientEffect, RunTick};
+use orbital_core::effects::ClientEffect;
 use orbital_core::runtime::DispatchClock;
 use orbital_core::{Value, ValueMap};
 use orbital_wasm::api::ServerApi;
@@ -168,12 +168,7 @@ impl Played {
                 let mut ran = Vec::new();
                 for (orbital, ticks) in self.api.embedded().wake(at).ticks {
                     for fired in ticks {
-                        let request = EventRequest {
-                            event: orbital_core::tick_event_key(&fired.tick),
-                            run_tick: Some(RunTick { trait_name: fired.trait_name.clone(), tick: fired.tick }),
-                            target_trait: Some(fired.trait_name),
-                            ..Default::default()
-                        };
+                        let request = orbital_core::embed::tick_request(&fired);
                         ran.push(self.start(&orbital, &request));
                     }
                 }
