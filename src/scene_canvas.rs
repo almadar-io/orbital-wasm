@@ -25,6 +25,14 @@ impl SceneCanvas {
             .map_err(|e| JsError::new(&e))
     }
 
+    /// `ids_json`: the held values (EXEC-DIST-16) the page let go of, a JSON array of ids.
+    #[wasm_bindgen(js_name = releaseHeld)]
+    pub fn release_held(&mut self, ids_json: &str) -> Result<(), JsError> {
+        let ids: Vec<u64> = serde_json::from_str(ids_json).map_err(|e| JsError::new(&format!("ids_json: {e}")))?;
+        self.inner.release_held(&ids);
+        Ok(())
+    }
+
     pub fn resize(
         &mut self,
         css_width: f32,
