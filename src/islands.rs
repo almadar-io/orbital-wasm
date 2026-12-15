@@ -40,7 +40,7 @@ pub fn install_islands(specs_json: &str, run: js_sys::Function) -> Result<(), Js
 /// The power an island imports as `kernel.pow`: `math/pow`'s, so an island answers what evaluation answers.
 #[wasm_bindgen(js_name = islandPow)]
 pub fn island_pow(base: f64, exp: f64) -> f64 {
-    orbital_core::evaluator::operators::math::pow(base, exp)
+    orbital_core::evaluator::islands::pow(base, exp)
 }
 
 /// How many of this instance's island consultations reached `stage` (`evaluator::islands::stage`).

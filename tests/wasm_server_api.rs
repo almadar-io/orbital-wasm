@@ -14,7 +14,7 @@ fn schema() -> Value {
         "typeContractVersion": 1,
         "orbitals": [{
             "name": "Main",
-            "entity": { "name": "Note", "persistence": "persistent", "access_waivers": { "read": "test fixture: access is not under test", "create": "test fixture: access is not under test", "update": "test fixture: access is not under test", "delete": "test fixture: access is not under test" }, "collection": "notes", "fields": [{ "name": "id", "type": "string" }, { "name": "title", "type": "string" }] },
+            "entity": { "name": "Note", "persistence": "persistent", "read_policy": true, "create_policy": true, "update_policy": true, "delete_policy": true, "collection": "notes", "fields": [{ "name": "id", "type": "string" }, { "name": "title", "type": "string" }] },
             "traits": [{
                 "name": "Draft", "linkedEntity": "Note",
                 "stateMachine": {
@@ -342,7 +342,7 @@ fn endpoint_program() -> Value {
         "typeContractVersion": 1,
         "orbitals": [{
             "name": "Main",
-            "entity": { "name": "Note", "persistence": "persistent", "access_waivers": { "read": "test fixture: access is not under test", "create": "test fixture: access is not under test", "update": "test fixture: access is not under test", "delete": "test fixture: access is not under test" }, "collection": "notes", "fields": [{ "name": "id", "type": "string" }] },
+            "entity": { "name": "Note", "persistence": "persistent", "read_policy": true, "create_policy": true, "update_policy": true, "delete_policy": true, "collection": "notes", "fields": [{ "name": "id", "type": "string" }] },
             "traits": [
                 { "name": "ViewT", "linkedEntity": "Note", "stateMachine": { "states": [{ "name": "a", "isInitial": true }], "transitions": [{ "from": "a", "to": "a", "event": "INIT", "effects": [] }] } },
                 { "name": "HttpT", "linkedEntity": "Note", "stateMachine": { "states": [{ "name": "a", "isInitial": true }], "transitions": [{ "from": "a", "to": "a", "event": "INIT", "effects": [] }] } }
@@ -452,7 +452,7 @@ fn lambda_program() -> Value {
         "_metadata": { "dispatchFacts": { "busExcluded": [], "targetOptions": [] }, "protocols": [{ "name": "route", "address": null, "viewer": false, "grant": null, "side": "client" }] },
         "orbitals": [{
             "name": "Main",
-            "entity": { "name": "Note", "persistence": "persistent", "access_waivers": { "read": "test fixture: access is not under test", "create": "test fixture: access is not under test", "update": "test fixture: access is not under test", "delete": "test fixture: access is not under test" }, "collection": "notes", "fields": [{ "name": "id", "type": "string" }] },
+            "entity": { "name": "Note", "persistence": "persistent", "read_policy": true, "create_policy": true, "update_policy": true, "delete_policy": true, "collection": "notes", "fields": [{ "name": "id", "type": "string" }] },
             "traits": [{
                 "name": "Pick", "linkedEntity": "Note",
                 "emits": [
@@ -594,7 +594,7 @@ fn store_driver_program() -> Value {
         "typeContractVersion": 1,
         "orbitals": [{
             "name": "Main",
-            "entity": { "name": "Note", "persistence": "persistent", "access_waivers": { "read": "test fixture: access is not under test", "create": "test fixture: access is not under test", "update": "test fixture: access is not under test", "delete": "test fixture: access is not under test" }, "store": "Rows", "fields": [{ "name": "id", "type": "string" }] },
+            "entity": { "name": "Note", "persistence": "persistent", "read_policy": true, "create_policy": true, "update_policy": true, "delete_policy": true, "store": "Rows", "fields": [{ "name": "id", "type": "string" }] },
             "traits": [{ "name": "Viewer", "linkedEntity": "Note", "dispatch": "client", "stateMachine": machine }],
             "pages": [{ "name": "Home", "path": "/", "traits": [{ "ref": "Viewer" }] }]
         }, {
