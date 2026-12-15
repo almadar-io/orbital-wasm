@@ -10,7 +10,7 @@ const embed = join(here, '../../../orbital-core/tests/fixtures/embed');
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const utf8 = new TextEncoder();
 
-const { Kernel, initSync, installLanguage, evaluateGuards, evaluateMany, evaluateTraced, mapListenPayload, scopeRows, checkMutationAccess, resolveRowBinding } = await loadPkg();
+const { Kernel, initSync, installLanguage, evaluateGuards, evaluateMany, evaluateTraced, mapListenPayload, ...rest } = await loadPkg();
 initSync({ module: readFileSync(join(pkgDir, 'orbital_wasm_bg.wasm')) });
 installLanguage(languageBundle());
 
@@ -163,14 +163,9 @@ test('evaluateTraced records the short-circuited argument as skipped', () => {
   assert.deepEqual(run.trace.filter((step) => step.kind === 'skip').map((step) => step.path), [[2]]);
 });
 
-test('mapListenPayload, scopeRows, checkMutationAccess and resolveRowBinding are the kernel access owner', () => {
+test('mapListenPayload maps a listen payload; control: the kernel module hands no host a row-policy evaluation (pillar 3)', () => {
   assert.deepEqual(JSON.parse(mapListenPayload(JSON.stringify({ rowId: '@payload.id' }), JSON.stringify({ id: 'r1', extra: 1 }))), { rowId: 'r1' });
-  const rows = [{ id: 'a', owner: 'u1' }, { id: 'b', owner: 'u2' }];
-  const owner = JSON.stringify(['=', '@entity.owner', '@user.id']);
-  const kept = JSON.parse(scopeRows(JSON.stringify({ user: { id: 'u1' } }), JSON.stringify(rows), owner, '', 'Ticket'));
-  assert.deepEqual(kept.map((r) => r.id), ['a']);
-  assert.equal(JSON.parse(checkMutationAccess('update', JSON.stringify({ user: { id: 'u2' } }), JSON.stringify(rows[0]), owner, 'Ticket')).allowed, false);
-  assert.deepEqual(JSON.parse(resolveRowBinding('@user.id', JSON.stringify({ user: { id: 'u1' } }))), { kind: 'value', value: 'u1' });
+  for (const name of ['scopeRows', 'checkMutationAccess', 'resolveRowBinding']) assert.equal(rest[name], undefined, name);
 });
 
 const loadInstanceFactory = () => import(pathToFileURL(join(pkgDir, 'orbital_wasm_instance.js')).href);

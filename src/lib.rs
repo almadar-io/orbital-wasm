@@ -1456,44 +1456,6 @@ pub fn map_listen_payload(mapping_json: &str, payload_json: &str) -> Result<Stri
     api::map_listen_payload(mapping_json, payload_json).map_err(js)
 }
 
-/// The rows that pass a `@read` policy and a call-site filter (each an `SExpr` as JSON, or empty).
-#[wasm_bindgen(js_name = scopeRows)]
-pub fn scope_rows(
-    bindings_json: &str,
-    rows_json: &str,
-    policy_json: &str,
-    filter_json: &str,
-    entity_type: &str,
-) -> Result<String, JsError> {
-    api::scope_rows(
-        bindings_json,
-        rows_json,
-        policy_json,
-        filter_json,
-        entity_type,
-    )
-    .map_err(js)
-}
-
-/// Whether a row may be created, updated or deleted under a directive (`MutationVerdictWire` as JSON).
-#[wasm_bindgen(js_name = checkMutationAccess)]
-pub fn check_mutation_access(
-    operation: &str,
-    bindings_json: &str,
-    row_json: &str,
-    policy_json: &str,
-    entity_type: &str,
-) -> Result<String, JsError> {
-    api::check_mutation_access(operation, bindings_json, row_json, policy_json, entity_type)
-        .map_err(js)
-}
-
-/// What a `@user`/`@payload`/`@config`/`@now` term folds to for a row predicate (`RowBindingWire` as JSON).
-#[wasm_bindgen(js_name = resolveRowBinding)]
-pub fn resolve_row_binding(term: &str, bindings_json: &str) -> Result<String, JsError> {
-    api::resolve_row_binding(term, bindings_json).map_err(js)
-}
-
 pub use orbital_core::embed::memory::MemoryStoreApi;
 pub use orbital_core::runtime::{LazyProgram, LazySource};
 pub use orbital_core::OrbitalSchema;

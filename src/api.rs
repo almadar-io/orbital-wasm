@@ -1447,45 +1447,6 @@ pub fn localize_orb(value_json: &str, lang: &str) -> Result<String, String> {
     Ok(value.to_string())
 }
 
-/// The rows (`EntityRow[]` as JSON) that pass the `@read` policy and the call-site filter (each an `SExpr` or empty).
-pub fn scope_rows(
-    bindings_json: &str,
-    rows_json: &str,
-    policy_json: &str,
-    filter_json: &str,
-    entity_type: &str,
-) -> Result<String, String> {
-    orbital_core::embed::eval_wire::scope_rows_json(
-        bindings_json,
-        rows_json,
-        Some(policy_json),
-        Some(filter_json),
-        entity_type,
-    )
-}
-
-/// Whether `row_json` may undergo `operation` (`create`, `update` or `delete`) under `policy_json` (an `SExpr` or empty): a `MutationVerdictWire` as JSON.
-pub fn check_mutation_access(
-    operation: &str,
-    bindings_json: &str,
-    row_json: &str,
-    policy_json: &str,
-    entity_type: &str,
-) -> Result<String, String> {
-    orbital_core::embed::eval_wire::check_mutation_json(
-        operation,
-        bindings_json,
-        row_json,
-        Some(policy_json),
-        entity_type,
-    )
-}
-
-/// What a binding term folds to for a row predicate: a `RowBindingWire` as JSON.
-pub fn resolve_row_binding(term: &str, bindings_json: &str) -> Result<String, String> {
-    orbital_core::embed::eval_wire::resolve_row_binding_json(term, bindings_json)
-}
-
 // ---- traceEffects ----------------------------------------------------------------------------------------
 
 /// Run `effects_json` (`SExpr[]`) in order against the row in `context_json` (`EvalContextWire`): a `TraceEffectsWire`

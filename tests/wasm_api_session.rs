@@ -2,8 +2,8 @@
 //! and must produce the C-ABI goldens recorded in orbital-core.
 
 use orbital_wasm::api::{
-    check_mutation_access, contract_query_without_program, evaluate_guards, evaluate_many,
-    evaluate_traced, map_listen_payload, resolve_row_binding, row_action_payload, row_action_route, row_actions_shown, scope_rows, trace_effects, KernelApi,
+    contract_query_without_program, evaluate_guards, evaluate_many,
+    evaluate_traced, map_listen_payload, row_action_payload, row_action_route, row_actions_shown, trace_effects, KernelApi,
     ServerApi,
 };
 use serde_json::{json, Value};
@@ -570,113 +570,6 @@ fn a_listen_mapping_rewrites_the_payload_and_control_no_mapping_passes_it_throug
         pj(&map_listen_payload("", &payload.to_string()).unwrap()),
         payload
     );
-}
-
-fn rows() -> Value {
-    json!([{ "id": "a", "owner": "u1", "qty": 1 }, { "id": "b", "owner": "u2", "qty": 5 }, { "id": "c", "owner": "u1", "qty": 9 }])
-}
-
-fn scoped(user: Value, policy: &str, filter: &str) -> Vec<String> {
-    let kept = scope_rows(
-        &json!({ "user": user }).to_string(),
-        &rows().to_string(),
-        policy,
-        filter,
-        "Ticket",
-    )
-    .unwrap();
-    pj(&kept)
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["id"].as_str().unwrap().to_string())
-        .collect()
-}
-
-#[test]
-fn a_read_policy_narrows_rows_to_the_viewer_and_the_filter_narrows_further() {
-    let owner = json!(["=", "@entity.owner", "@user.id"]).to_string();
-    let big = json!([">", "@entity.qty", 3]).to_string();
-    assert_eq!(scoped(json!({ "id": "u1" }), &owner, ""), vec!["a", "c"]);
-    assert_eq!(scoped(json!({ "id": "u2" }), &owner, ""), vec!["b"]);
-    assert_eq!(scoped(json!({ "id": "u1" }), &owner, &big), vec!["c"]);
-    assert_eq!(scoped(json!({ "id": "u1" }), "", &big), vec!["b", "c"]);
-}
-
-#[test]
-fn control_no_policy_and_no_filter_keeps_every_row_and_a_failing_policy_drops_them_all() {
-    assert_eq!(scoped(json!({ "id": "u1" }), "", ""), vec!["a", "b", "c"]);
-    assert!(scoped(json!({ "id": "u1" }), &json!(["/", 1]).to_string(), "").is_empty());
-}
-
-fn verdict(op: &str, user: Value, policy: &str) -> Value {
-    let row = json!({ "id": "a", "owner": "u1" });
-    pj(&check_mutation_access(
-        op,
-        &json!({ "user": user }).to_string(),
-        &row.to_string(),
-        policy,
-        "Ticket",
-    )
-    .unwrap())
-}
-
-#[test]
-fn a_mutation_directive_allows_the_owner_and_denies_another_viewer_with_the_reason() {
-    let policy = json!(["=", "@entity.owner", "@user.id"]).to_string();
-    for op in ["create", "update", "delete"] {
-        assert_eq!(
-            verdict(op, json!({ "id": "u1" }), &policy),
-            json!({ "allowed": true })
-        );
-        let denied = verdict(op, json!({ "id": "u2" }), &policy);
-        assert_eq!(denied["allowed"], false);
-        assert!(denied["message"].as_str().unwrap().contains("Ticket"));
-    }
-}
-
-#[test]
-fn control_a_mutation_with_no_directive_is_allowed_and_a_failing_directive_denies() {
-    assert_eq!(
-        verdict("update", json!({ "id": "u2" }), ""),
-        json!({ "allowed": true })
-    );
-    assert_eq!(
-        verdict(
-            "update",
-            json!({ "id": "u1" }),
-            &json!(["/", 1]).to_string()
-        )["allowed"],
-        false
-    );
-    assert!(check_mutation_access("read", "{}", "{}", "", "Ticket").is_err());
-}
-
-#[test]
-fn a_row_binding_term_folds_to_a_scalar_a_list_or_a_typed_refusal() {
-    let bindings = json!({
-        "user": { "id": "u1", "teams": ["x", "y"], "profile": { "n": 1 } },
-        "payload": { "q": 7 },
-        "config": { "k": null },
-        "now": 5
-    })
-    .to_string();
-    let fold = |term: &str| pj(&resolve_row_binding(term, &bindings).unwrap());
-    assert_eq!(fold("@user.id"), json!({ "kind": "value", "value": "u1" }));
-    assert_eq!(fold("@payload.q"), json!({ "kind": "value", "value": 7 }));
-    assert_eq!(fold("@config.k"), json!({ "kind": "value", "value": null }));
-    assert_eq!(
-        fold("@now"),
-        json!({ "kind": "value", "value": "1970-01-01T00:00:00.005Z" })
-    );
-    assert_eq!(
-        fold("@user.teams"),
-        json!({ "kind": "list", "values": ["x", "y"] })
-    );
-    assert_eq!(fold("@user.profile")["kind"], "inexpressible");
-    assert_eq!(fold("@user.missing")["kind"], "unspecialised");
-    assert_eq!(fold("@entity.id")["kind"], "inexpressible");
-    assert_eq!(fold("plain")["kind"], "inexpressible");
 }
 
 #[test]
