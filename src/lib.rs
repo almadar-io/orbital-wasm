@@ -11,6 +11,7 @@ pub mod canvas3d;
 pub mod scene_canvas;
 pub mod credentials;
 pub mod gpu;
+pub mod islands;
 pub mod stored;
 
 use api::{KernelApi, ServerApi};
