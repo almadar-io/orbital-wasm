@@ -1696,7 +1696,96 @@ fn control_a_port_without_a_meter_reports_no_stages() {
     assert_eq!(kernel.dispatch_stages(), None, "no meter, no timing");
 }
 
+/// Bytes per path, two levels into each out under its kind and three under any `response`.
+fn p_086_parts(parts: &mut std::collections::BTreeMap<String, u64>, at: &str, value: &Value, depth: usize) {
+    let limit = if at.contains(".response") { 7 } else { 3 };
+    match value {
+        Value::Object(fields) if depth < limit => {
+            for (key, field) in fields {
+                p_086_parts(parts, &format!("{at}.{key}"), field, depth + 1);
+            }
+        }
+        Value::Array(items) if depth < limit && at.ends_with("s") => {
+            for item in items {
+                p_086_parts(parts, &format!("{at}[]"), item, depth + 1);
+            }
+        }
+        _ => *parts.entry(at.to_string()).or_default() += value.to_string().len() as u64,
+    }
+}
+
+/// Render effects by trait and effect head, frame ops by op and target field.
+fn p_086_detail(parts: &mut std::collections::BTreeMap<String, u64>, out: &Value) {
+    let responses = out["responses"].as_array().cloned().unwrap_or_default().into_iter().chain(out["seeds"].as_array().cloned().unwrap_or_default().into_iter().map(|s| s["response"].clone()));
+    for response in responses {
+        if let Some(by_trait) = response["clientEffectsByTrait"].as_object() {
+            for (name, effects) in by_trait {
+                for effect in effects.as_array().into_iter().flatten() {
+                    let head = effect.get(0).and_then(Value::as_str).or_else(|| effect["type"].as_str()).unwrap_or("?");
+                    let slot = effect.get(1).and_then(Value::as_str).unwrap_or("");
+                    *parts.entry(format!("~fx {name} {head} {slot}")).or_default() += effect.to_string().len() as u64;
+                }
+            }
+        }
+        if let Some(by_trait) = response["clientEffectsByTrait"].as_array() {
+            for fx in by_trait {
+                let render = &fx["effect"][2];
+                let body = if render.get("value").is_some() { &render["value"] } else { render };
+                let slot = fx["effect"][1].as_str().unwrap_or("");
+                let name = fx["traitName"].as_str().unwrap_or("?");
+                *parts.entry(format!("~fx {name} {slot} total")).or_default() += fx.to_string().len() as u64;
+                if let Some(items) = body["drawables"].as_array() {
+                    for item in items {
+                        let held = item.get("$held").is_some() && item.get("value").is_none();
+                        *parts.entry(format!("~fx {name} {slot} drawable {}", if held { "ref" } else { "inline" })).or_default() += item.to_string().len() as u64;
+                        *parts.entry(format!("~n {name} drawables {}", if held { "ref" } else { "inline" })).or_default() += 1;
+                        if !held {
+                            let id = item["id"].as_str().unwrap_or("").to_string();
+                            let same = P086_SEEN.with(|seen| {
+                                let mut seen = seen.borrow_mut();
+                                let same = seen.get(&id) == Some(item);
+                                if same && std::env::var("P086_SHAPE").is_ok() { println!("P086 sample unchanged {}", item.to_string().chars().take(500).collect::<String>()); }
+                                if !same {
+                                    if let (Some(Value::Object(before)), Value::Object(now)) = (seen.get(&id), item) {
+                                        for (k, v) in now {
+                                            if before.get(k) != Some(v) {
+                                                *parts.entry(format!("~chg {k}")).or_default() += 1;
+                                            }
+                                        }
+                                    }
+                                }
+                                seen.insert(id, item.clone());
+                                same
+                            });
+                            *parts.entry(format!("~n inline {}", if same { "unchanged" } else { "changed" })).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+        for op in response["frames"]["ops"].as_array().into_iter().flatten() {
+            let kind = op[0].as_str().unwrap_or("?");
+            match op[1].as_object() {
+                Some(frames) if kind == "set" || kind == "put" => {
+                    for (frame, fields) in frames {
+                        for (field, value) in fields.as_object().into_iter().flatten() {
+                            *parts.entry(format!("~op {kind} {frame}.{field}")).or_default() += value.to_string().len() as u64;
+                        }
+                    }
+                }
+                _ => *parts.entry(format!("~op {kind}")).or_default() += op.to_string().len() as u64,
+            }
+        }
+        if std::env::var("P086_SHAPE").is_ok() {
+            if let Some(op) = response["frames"]["ops"].get(0) { println!("P086 shape op {}", op.to_string().chars().take(300).collect::<String>()); }
+            println!("P086 shape fx {}", response["clientEffectsByTrait"].to_string().chars().take(400).collect::<String>());
+        }
+    }
+}
+
 std::thread_local! {
+    static P086_SEEN: std::cell::RefCell<std::collections::HashMap<String, Value>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static P086_PARTS: std::cell::RefCell<std::collections::BTreeMap<String, u64>> = std::cell::RefCell::new(std::collections::BTreeMap::new());
     static P086_TAKE_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -1717,6 +1806,8 @@ fn p_086_drive(kernel: &KernelApi, now: u64, kinds: &mut std::collections::BTree
         }
         for out in outs {
             let kind = out["kind"].as_str().unwrap_or("?").to_string();
+            P086_PARTS.with(|parts| p_086_parts(&mut parts.borrow_mut(), &kind, out, 0));
+            P086_PARTS.with(|parts| p_086_detail(&mut parts.borrow_mut(), out));
             match kind.as_str() {
                 "register" => {
                     kernel.post(&json!({ "kind": "registered", "answer": { "kind": "answered", "status": 404, "body": "" } }).to_string()).unwrap();
@@ -1731,6 +1822,18 @@ fn p_086_drive(kernel: &KernelApi, now: u64, kinds: &mut std::collections::BTree
         }
     }
     bytes
+}
+
+fn p_086_print_parts(phase: &str) {
+    let parts = P086_PARTS.with(|parts| std::mem::take(&mut *parts.borrow_mut()));
+    let mut rows: Vec<_> = parts.into_iter().filter(|(k, n)| *n >= 2048 || k.starts_with("~n") || k.starts_with("~chg")).collect();
+    rows.sort_by(|a, b| b.1.cmp(&a.1));
+    for (path, bytes) in rows.iter().filter(|(k, _)| k.starts_with("~n") || k.starts_with("~chg")) {
+        println!("P086 count {phase} {bytes} {path}");
+    }
+    for (path, bytes) in rows.iter().take(24) {
+        println!("P086 part {phase} {:>9.1} KB {path}", *bytes as f64 / 1024.0);
+    }
 }
 
 /// P-086: the measured workload. Opens a program's first page through the port as the browser does (enter, then mount),
@@ -1756,6 +1859,7 @@ fn p_086_trait_wars_open_and_pan_workload() {
     let entered = parsed(&kernel.enter(Some("/"), "page", &Value::Array(traits).to_string()).unwrap());
     kernel.post(&json!({ "kind": "mount", "route": "/", "seeds": entered["seeds"] }).to_string()).unwrap();
     let open_bytes = p_086_drive(&kernel, now, &mut kinds);
+    p_086_print_parts("open");
     let open_ms = at.elapsed().as_secs_f64() * 1e3;
     let at = std::time::Instant::now();
     kernel.post(&json!({ "kind": "dispatch", "trait": "Game", "event": "TW_START", "payload": {} }).to_string()).unwrap();
@@ -1780,6 +1884,7 @@ fn p_086_trait_wars_open_and_pan_workload() {
         pan_bytes += p_086_drive(&kernel, now, &mut kinds);
     }
     let pan_ms = at.elapsed().as_secs_f64() * 1e3;
+    p_086_print_parts("pan");
     println!("P086 boot_ms={boot_ms:.1} open_ms={open_ms:.1} open_kb={:.1} start_ms={start_ms:.1} start_kb={:.1}", open_bytes as f64 / 1024.0, start_bytes as f64 / 1024.0);
     println!("P086 pans={pans} moves={moves} pan_ms={pan_ms:.1} per_move_ms={:.3} pan_kb={:.1} per_move_kb={:.2}", pan_ms / moves as f64, pan_bytes as f64 / 1024.0, pan_bytes as f64 / 1024.0 / moves as f64);
     println!("P086 outs {kinds:?}");
