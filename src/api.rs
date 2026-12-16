@@ -442,6 +442,13 @@ impl KernelApi {
         self.record(self.json(&self.embedded.snapshot()))
     }
 
+    pub fn keep_scenes(&self, keep_json: &str) -> Result<(), String> {
+        let keep: Vec<orbital_core::held_values::KeepScenes> = parse(keep_json, "keep_json")?;
+        let mut held = self.held.lock().map_err(|_| "held values poisoned".to_string())?;
+        held.keep_scenes(keep);
+        Ok(())
+    }
+
     pub fn set_theme_mode(&self, mode: &str) -> Result<(), String> {
         self.record(parse_theme_mode(mode).map(|m| self.embedded.set_theme_mode(m)))
     }
