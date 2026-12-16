@@ -26,13 +26,16 @@ impl SceneCanvas {
     }
 
     /// [`Self::set_scene`] of a scene whose drawables a kernel of this module kept (`{ "$kept": kept }`, EXEC-DIST-16):
-    /// `frame_json` is the node without them.
+    /// `frame_json` is the node without them. False when the kernel no longer holds them: it has painted that scene
+    /// again (its next answer names the newer list) or unmounted it, so the canvas keeps what it shows.
     #[wasm_bindgen(js_name = setSceneKept)]
-    pub fn set_scene_kept(&mut self, frame_json: &str, kept: f64) -> Result<(), JsError> {
-        let drawables = orbital_core::held_values::kept(kept as u64)
-            .ok_or_else(|| JsError::new(&format!("kept scene {kept} is not held by a kernel of this module")))?;
+    pub fn set_scene_kept(&mut self, frame_json: &str, kept: f64) -> Result<bool, JsError> {
+        let Some(drawables) = orbital_core::held_values::kept(kept as u64) else {
+            return Ok(false);
+        };
         self.inner
             .set_scene_kept(frame_json, &drawables)
+            .map(|()| true)
             .map_err(|e| JsError::new(&e))
     }
 
