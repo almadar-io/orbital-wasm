@@ -47,6 +47,23 @@ pub struct KernelApi {
     topology: Mutex<orbital_core::client::bridge::HostTopology>,
     /// The program this kernel runs, as the module's table holds it: while any kernel holds it, the table keeps it.
     program: Option<std::sync::Arc<OrbitalSchema>>,
+    /// The last dispatch's stages, kept only while the kernel has a cost meter.
+    stages: Mutex<Option<DispatchStages>>,
+    /// The last port run's span, waiting for the `take` that encodes what it painted.
+    port_run_ns: Mutex<Option<u64>>,
+    /// The host text read since the last `take`.
+    port_read_ns: Mutex<u64>,
+}
+
+/// The last dispatch's time in the kernel and in encoding its answer, and the answer's size (EXEC-COST-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchStages {
+    pub run_ns: u64,
+    pub encode_ns: u64,
+    pub bytes: u64,
+    /// Reading what the host posted in since the last answer (its messages and the server answers it carried).
+    pub read_ns: u64,
 }
 
 impl Drop for KernelApi {
@@ -99,6 +116,30 @@ impl KernelApi {
         orbital_core::held_values::to_js_readable_json_held(value, &mut held)
     }
 
+    /// The last dispatch's stages, when the kernel has a cost meter.
+    pub fn dispatch_stages(&self) -> Option<DispatchStages> {
+        self.stages.lock().ok().and_then(|s| *s)
+    }
+
+    fn keep_stages(&self, stages: DispatchStages) {
+        if let Ok(mut slot) = self.stages.lock() {
+            *slot = Some(stages);
+        }
+    }
+
+    /// Runs `run`, then encodes its answer; with a cost meter, records both spans and the answer's size.
+    fn staged<T: Serialize>(&self, run: impl FnOnce() -> Result<T, String>) -> Result<String, String> {
+        let meter = self.embedded().kernel().cost_meter();
+        let start = meter.as_ref().map(|m| m.now_ns());
+        let answer = run()?;
+        let ran = meter.as_ref().map(|m| m.now_ns());
+        let text = self.json(&answer)?;
+        if let (Some(m), Some(start), Some(ran)) = (meter, start, ran) {
+            self.keep_stages(DispatchStages { run_ns: ran - start, encode_ns: m.now_ns() - ran, bytes: text.len() as u64, read_ns: 0 });
+        }
+        Ok(text)
+    }
+
     /// The held-value ids the kernel has let go of since the last call, as a JSON array; the host drops them.
     pub fn held_released(&self) -> String {
         let released = self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take_released();
@@ -147,6 +188,9 @@ impl KernelApi {
             blobs: Mutex::new(orbital_core::blobs::Blobs::new()),
             topology: Mutex::new(Default::default()),
             program: Some(program),
+            stages: Mutex::new(None),
+            port_run_ns: Mutex::new(None),
+            port_read_ns: Mutex::new(0),
         })
     }
 
@@ -163,7 +207,19 @@ impl KernelApi {
 
     /// Post one `ClientIn` (JSON) into the client port; nothing runs until [`Self::run`]. Answers the input's number.
     pub fn post(&self, message_json: &str) -> Result<u64, String> {
-        self.record(self.read_held(message_json, "client message").map(|message| self.port.post(message)))
+        let message = self.timed_read(|| self.read_held(message_json, "client message"));
+        self.record(message.map(|message| self.port.post(message)))
+    }
+
+    /// Runs a read of host text; with a cost meter, adds its span to what the next `take` reports.
+    fn timed_read<T>(&self, read: impl FnOnce() -> T) -> T {
+        let meter = self.embedded().kernel().cost_meter();
+        let start = meter.as_ref().map(|m| m.now_ns());
+        let out = read();
+        if let (Some(m), Some(start), Ok(mut total)) = (meter, start, self.port_read_ns.lock()) {
+            *total += m.now_ns() - start;
+        }
+        out
     }
 
     /// Answer `ClientOut::Post` `ask` with a framed answer (EXEC-DIST-16b): the transport split the body, kept its blobs
@@ -174,23 +230,37 @@ impl KernelApi {
                 Some(ids) if !ids.is_empty() => parse(ids, "handed_json")?,
                 _ => Vec::new(),
             };
-            let answer = {
+            let answer = self.timed_read(|| {
                 let mut blobs = self.blobs.lock().map_err(|_| "blobs poisoned".to_string())?;
-                orbital_core::blobs::read_with(&mut blobs, &handed, || orbital_core::client::refusal::answer_of_leg(status, head))
-            };
+                Ok::<_, String>(orbital_core::blobs::read_with(&mut blobs, &handed, || orbital_core::client::refusal::answer_of_leg(status, head)))
+            })?;
             Ok(self.port.post_read_answer(ask, answer))
         })())
     }
 
     /// Run what was posted, at the host's monotonic `now_ms`, until every job waits on an answer.
     pub fn run(&self, now_ms: u64) {
+        let meter = self.embedded().kernel().cost_meter();
+        let start = meter.as_ref().map(|m| m.now_ns());
         self.port.run(now_ms);
+        if let (Some(m), Some(start), Ok(mut slot)) = (meter, start, self.port_run_ns.lock()) {
+            *slot = Some(slot.unwrap_or(0) + (m.now_ns() - start));
+        }
     }
 
     /// Everything the port asks of the host now, in order, as one JSON array of `ClientOut`.
     pub fn take(&self) -> Result<String, String> {
         let outs: Vec<orbital_core::client::ClientOut> = std::iter::from_fn(|| self.port.take()).collect();
-        self.record(self.json(&outs))
+        let meter = self.embedded().kernel().cost_meter();
+        let start = meter.as_ref().map(|m| m.now_ns());
+        let text = self.record(self.json(&outs))?;
+        if let (Some(m), Some(start), false) = (meter, start, outs.is_empty()) {
+            let encode_ns = m.now_ns() - start;
+            let run_ns = self.port_run_ns.lock().ok().and_then(|mut s| s.take()).unwrap_or(0);
+            let read_ns = self.port_read_ns.lock().map(|mut r| core::mem::take(&mut *r)).unwrap_or(0);
+            self.keep_stages(DispatchStages { run_ns, encode_ns, bytes: text.len() as u64, read_ns });
+        }
+        Ok(text)
     }
 
     /// [`Self::dispatch`] with the payload the kernel holds under `ticket` (a gpu completion's).
@@ -203,7 +273,7 @@ impl KernelApi {
     ) -> Result<String, String> {
         self.record((|| {
             self.embedded().owning_orbital(trait_name)?;
-            self.json(&self.embedded().dispatch_held(trait_name, entity_id, event, ticket)?)
+            self.staged(|| self.embedded().dispatch_held(trait_name, entity_id, event, ticket))
         })())
     }
 
@@ -226,11 +296,7 @@ impl KernelApi {
                 Some(s) if !s.is_empty() => parse(s, "payload_json")?,
                 _ => Value::Null,
             };
-            self.json(
-                &self
-                    .embedded()
-                    .dispatch(trait_name, entity_id, event, payload)?,
-            )
+            self.staged(|| self.embedded().dispatch(trait_name, entity_id, event, payload))
         })())
     }
 

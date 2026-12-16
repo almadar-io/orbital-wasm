@@ -202,6 +202,12 @@ impl Kernel {
         self.api.take().map_err(js)
     }
 
+    /// The last dispatch's kernel run, answer encode (ns) and answer size (bytes), as JSON; null without a cost meter.
+    #[wasm_bindgen(js_name = dispatchStages)]
+    pub fn dispatch_stages(&self) -> Option<String> {
+        self.api.dispatch_stages().and_then(|s| serde_json::to_string(&s).ok())
+    }
+
     /// Load a lazy page's resolved program into this kernel, so the page runs in its program's one kernel (EXEC-LOAD-2).
     #[wasm_bindgen(js_name = registerLazy)]
     pub fn register_lazy(&self, resolved_schema_json: &[u8]) -> Result<(), JsError> {
