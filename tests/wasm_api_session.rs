@@ -1742,6 +1742,8 @@ fn p_086_trait_wars_open_and_pan_workload() {
     let mut now = 0u64;
     let started = std::time::Instant::now();
     let kernel = KernelApi::new(&schema, "tab").unwrap();
+    let tracing = std::env::var("P086_TRACE").is_ok();
+    kernel.set_trace_on(tracing);
     let boot_ms = started.elapsed().as_secs_f64() * 1e3;
     let at = std::time::Instant::now();
     let entered = parsed(&kernel.enter(Some("/"), "page", &Value::Array(traits).to_string()).unwrap());
@@ -1774,4 +1776,20 @@ fn p_086_trait_wars_open_and_pan_workload() {
     println!("P086 boot_ms={boot_ms:.1} open_ms={open_ms:.1} open_kb={:.1} start_ms={start_ms:.1} start_kb={:.1}", open_bytes as f64 / 1024.0, start_bytes as f64 / 1024.0);
     println!("P086 pans={pans} moves={moves} pan_ms={pan_ms:.1} per_move_ms={:.3} pan_kb={:.1} per_move_kb={:.2}", pan_ms / moves as f64, pan_bytes as f64 / 1024.0, pan_bytes as f64 / 1024.0 / moves as f64);
     println!("P086 outs {kinds:?}");
+    if tracing {
+        let items = parsed(&kernel.take_trace().unwrap());
+        let mut by_event = std::collections::BTreeMap::<String, u64>::new();
+        for item in items.as_array().unwrap() {
+            let seed = item["dispatch"]["seed"].as_str().unwrap_or("?");
+            let name = if seed.is_empty() {
+                let o = &item["dispatch"]["outcomes"];
+                let firsts: Vec<String> = o.as_array().map(|a| a.iter().take(2).map(|x| format!("{}:{}", x["trait"].as_str().unwrap_or("?"), x["event"].as_str().unwrap_or(x["transition"]["event"].as_str().unwrap_or("?")))).collect()).unwrap_or_default();
+                format!("tick[{}]", firsts.join(" "))
+            } else {
+                seed.to_string()
+            };
+            *by_event.entry(name).or_default() += 1;
+        }
+        println!("P086 dispatches {by_event:?}");
+    }
 }
