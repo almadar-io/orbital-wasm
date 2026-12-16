@@ -1769,6 +1769,16 @@ fn p_086_detail(parts: &mut std::collections::BTreeMap<String, u64>, out: &Value
                 Some(frames) if kind == "set" || kind == "put" => {
                     for (frame, fields) in frames {
                         for (field, value) in fields.as_object().into_iter().flatten() {
+                            if field == "paints" {
+                                let map = if value.get("value").is_some() { &value["value"] } else { value };
+                                for (key, paint) in map.as_object().into_iter().flatten() {
+                                    let inner = if paint.get("value").is_some() { &paint["value"] } else { paint };
+                                    let state = if paint.get("$held").is_some() && paint.get("value").is_none() { "ref" } else if paint.get("$held").is_some() { "first" } else { "inline" };
+                                    *parts.entry(format!("~paint {state} {key}")).or_default() += paint.to_string().len() as u64;
+                                    *parts.entry(format!("~n paint {state}")).or_default() += 1;
+                                    if state != "ref" && std::env::var("P086_SHAPE").is_ok() { println!("P086 paint {key} {}", inner.to_string().chars().take(260).collect::<String>()); }
+                                }
+                            }
                             *parts.entry(format!("~op {kind} {frame}.{field}")).or_default() += value.to_string().len() as u64;
                         }
                     }
@@ -1786,6 +1796,7 @@ fn p_086_detail(parts: &mut std::collections::BTreeMap<String, u64>, out: &Value
 std::thread_local! {
     static P086_SEEN: std::cell::RefCell<std::collections::HashMap<String, Value>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static P086_PARTS: std::cell::RefCell<std::collections::BTreeMap<String, u64>> = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    static P086_DUMPED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static P086_TAKE_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -1798,6 +1809,12 @@ fn p_086_drive(kernel: &KernelApi, now: u64, kinds: &mut std::collections::BTree
         let at = std::time::Instant::now();
         let text = kernel.take().unwrap();
         P086_TAKE_NS.with(|t| t.set(t.get() + at.elapsed().as_nanos() as u64));
+        if let Ok(dir) = std::env::var("P086_DUMP") {
+            if text.len() > 2 {
+                let n = P086_DUMPED.with(|d| { d.set(d.get() + 1); d.get() });
+                std::fs::write(format!("{dir}/answer-{n:05}.json"), &text).unwrap();
+            }
+        }
         bytes += text.len() as u64;
         let outs = parsed(&text);
         let outs = outs.as_array().unwrap();
