@@ -204,8 +204,8 @@ impl Kernel {
 
     /// The last dispatch's kernel run, answer encode (ns) and answer size (bytes), as JSON; null without a cost meter.
     #[wasm_bindgen(js_name = dispatchStages)]
-    pub fn dispatch_stages(&self) -> Option<String> {
-        self.api.dispatch_stages().and_then(|s| orbital_core::js_readable::to_js_readable_json(&s).ok())
+    pub fn dispatch_stages(&self) -> Result<Option<String>, JsError> {
+        self.api.dispatch_stages().map(|s| orbital_core::js_readable::to_js_readable_json(&s)).transpose().map_err(js)
     }
 
     /// Load a lazy page's resolved program into this kernel, so the page runs in its program's one kernel (EXEC-LOAD-2).

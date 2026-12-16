@@ -105,8 +105,8 @@ impl Canvas3D {
     }
 
     /// The camera as the user moved it, as JSON (`eye`, `target`, `up`, `projection`, `near`, `far`).
-    pub fn camera(&self) -> String {
-        self.inner.camera().map_or_else(|| "null".into(), |c| orbital_core::js_readable::to_js_readable_json(&c).unwrap_or_else(|_| "null".into()))
+    pub fn camera(&self) -> Result<String, JsError> {
+        self.inner.camera().map_or_else(|| Ok("null".into()), |c| orbital_core::js_readable::to_js_readable_json(&c).map_err(|e| JsError::new(&e)))
     }
 
     /// `[x, y, z]` as JSON; true when the camera moved.

@@ -135,7 +135,7 @@ impl KernelApi {
         let ran = meter.as_ref().map(|m| m.now_ns());
         let text = self.json(&answer)?;
         if let (Some(m), Some(start), Some(ran)) = (meter, start, ran) {
-            self.keep_stages(DispatchStages { run_ns: ran - start, encode_ns: m.now_ns() - ran, bytes: text.len() as u64, read_ns: 0 });
+            self.keep_stages(DispatchStages { run_ns: ran - start, encode_ns: m.now_ns() - ran, bytes: text.len() as u64, read_ns: self.port_read_ns.lock().map(|mut r| core::mem::take(&mut *r)).unwrap_or(0) });
         }
         Ok(text)
     }
