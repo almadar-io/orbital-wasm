@@ -440,6 +440,13 @@ impl Kernel {
         self.api.snapshot().map_err(js)
     }
 
+    /// `keep_json`: the `render-ui`s whose drawables this page's scene canvas reads in this module (EXEC-DIST-16), a
+    /// JSON array of `{ "type", "props" }`; their drawables cross as `{ "$kept": n }` (`SceneCanvas.setSceneKept`).
+    #[wasm_bindgen(js_name = keepScenes)]
+    pub fn keep_scenes(&self, keep_json: &str) -> Result<(), JsError> {
+        self.api.keep_scenes(keep_json).map_err(js)
+    }
+
     #[wasm_bindgen(js_name = setThemeMode)]
     pub fn set_theme_mode(&self, mode: &str) -> Result<(), JsError> {
         self.api.set_theme_mode(mode).map_err(js)

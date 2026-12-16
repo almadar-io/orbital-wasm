@@ -1577,3 +1577,45 @@ fn k7_frame_wire_json_vs_cbor_size_and_time() {
     );
     eprintln!("K7 encode+decode x{iterations}: json={json_time:?} cbor={cbor_time:?}");
 }
+
+fn canvas_program() -> String {
+    let mut schema = read_json(&embed_dir().join("resolved/basic-entity.json"));
+    schema["orbitals"][0]["traits"][0]["dispatch"] = json!("client");
+    let transitions = schema["orbitals"][0]["traits"][0]["stateMachine"]["transitions"].as_array_mut().unwrap();
+    let create = transitions.iter_mut().find(|t| t["event"] == "CREATE").unwrap();
+    create["effects"] = json!([["render-ui", "main", {
+        "type": "canvas", "painter": "orbital", "mode": "2d",
+        "drawables": [{ "type": "draw-text", "id": "t", "text": "hi", "position": { "x": 1, "y": 1 } }]
+    }]]);
+    schema.to_string()
+}
+
+fn canvas_drawables(answer: &Value) -> Value {
+    let effects = answer["response"]["clientEffectsByTrait"].as_array().expect("client effects");
+    let render = effects.iter().find(|e| e["effect"][0] == "render-ui").expect("a render-ui");
+    let config = resolve_held(render["effect"][2].clone(), &mut std::collections::BTreeMap::new());
+    assert_eq!(config["type"], json!("canvas"), "the canvas render: {config}");
+    config["drawables"].clone()
+}
+
+#[test]
+fn a_kernel_keeping_orbital_canvases_hands_their_drawables_to_this_module_by_id() {
+    let kernel = KernelApi::new(&canvas_program(), "c").unwrap();
+    kernel.keep_scenes(r#"[{ "type": "canvas", "props": { "painter": "orbital", "mode": "2d" } }]"#).unwrap();
+    kernel.dispatch("TaskCRUD", None, "INIT", None).unwrap();
+    let answer = parsed(&kernel.dispatch("TaskCRUD", None, "CREATE", None).unwrap());
+    let drawables = canvas_drawables(&answer);
+    let id = drawables["$kept"].as_u64().unwrap_or_else(|| panic!("kept marker, got {drawables} in {answer}"));
+    let list = orbital_core::held_values::kept(id).expect("the kernel holds its list");
+    assert_eq!(serde_json::to_value(&list).unwrap()[0]["text"], json!("hi"));
+}
+
+#[test]
+fn control_a_kernel_that_keeps_nothing_writes_the_canvas_drawables_out() {
+    let kernel = KernelApi::new(&canvas_program(), "c").unwrap();
+    kernel.dispatch("TaskCRUD", None, "INIT", None).unwrap();
+    let answer = parsed(&kernel.dispatch("TaskCRUD", None, "CREATE", None).unwrap());
+    let drawables = canvas_drawables(&answer);
+    assert_eq!(drawables[0]["text"], json!("hi"), "nothing declared, the drawables are written out: {drawables}");
+    assert!(kernel.keep_scenes("{not json").is_err(), "edge: a malformed declaration is refused");
+}

@@ -25,6 +25,17 @@ impl SceneCanvas {
             .map_err(|e| JsError::new(&e))
     }
 
+    /// [`Self::set_scene`] of a scene whose drawables a kernel of this module kept (`{ "$kept": kept }`, EXEC-DIST-16):
+    /// `frame_json` is the node without them.
+    #[wasm_bindgen(js_name = setSceneKept)]
+    pub fn set_scene_kept(&mut self, frame_json: &str, kept: f64) -> Result<(), JsError> {
+        let drawables = orbital_core::held_values::kept(kept as u64)
+            .ok_or_else(|| JsError::new(&format!("kept scene {kept} is not held by a kernel of this module")))?;
+        self.inner
+            .set_scene_kept(frame_json, &drawables)
+            .map_err(|e| JsError::new(&e))
+    }
+
     /// `ids_json`: the held values (EXEC-DIST-16) the page let go of, a JSON array of ids.
     #[wasm_bindgen(js_name = releaseHeld)]
     pub fn release_held(&mut self, ids_json: &str) -> Result<(), JsError> {
