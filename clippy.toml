@@ -1,0 +1,4 @@
+disallowed-methods = [
+    { path = "serde_json::to_string", reason = "one door to the host (P-086): write what JavaScript reads through orbital_core::js_readable::to_js_readable_json, which refuses an int beyond 2^53 (EXEC-EVAL-11)" },
+    { path = "serde_json::to_vec", reason = "one door to the host (P-086): write through orbital_core::js_readable::to_js_readable_json" },
+]

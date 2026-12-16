@@ -2,6 +2,7 @@
 //! wasm-facing server API (`ServerApi`, what the wasm `Server` forwards to) over its JSON strings, on the scenario's
 //! clock. Each step's expect is compared exactly, key by key, as `orbital-integration-tests/tests/it/host_twins.rs`
 //! compares it; a difference is a host defect (CLAUDE.md rule 8), never the scenario's.
+#![allow(clippy::disallowed_methods)] // these tests write the host's inputs, not the kernel's answers
 
 use orbital_core::effects::response::{EventRequest, EventResponse};
 use orbital_core::effects::ClientEffect;

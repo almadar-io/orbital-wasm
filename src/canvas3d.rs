@@ -106,7 +106,7 @@ impl Canvas3D {
 
     /// The camera as the user moved it, as JSON (`eye`, `target`, `up`, `projection`, `near`, `far`).
     pub fn camera(&self) -> String {
-        self.inner.camera().map_or_else(|| "null".into(), |c| serde_json::to_string(&c).unwrap_or_else(|_| "null".into()))
+        self.inner.camera().map_or_else(|| "null".into(), |c| orbital_core::js_readable::to_js_readable_json(&c).unwrap_or_else(|_| "null".into()))
     }
 
     /// `[x, y, z]` as JSON; true when the camera moved.

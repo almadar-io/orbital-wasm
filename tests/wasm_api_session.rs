@@ -1,5 +1,6 @@
 //! The wasm-facing API (`KernelApi`, what `Kernel` forwards to) replays the embed scripted sessions
 //! and must produce the C-ABI goldens recorded in orbital-core.
+#![allow(clippy::disallowed_methods)] // these tests write the host's inputs, not the kernel's answers
 
 use orbital_wasm::api::{
     contract_query_without_program, evaluate_guards, evaluate_many,
@@ -1695,13 +1696,19 @@ fn control_a_port_without_a_meter_reports_no_stages() {
     assert_eq!(kernel.dispatch_stages(), None, "no meter, no timing");
 }
 
+std::thread_local! {
+    static P086_TAKE_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Runs what was posted at `now` and answers what the port asks (register refused, every leg `{ success: true }`), until
 /// nothing is left; answers the outs' kinds and the bytes of text the host read.
 fn p_086_drive(kernel: &KernelApi, now: u64, kinds: &mut std::collections::BTreeMap<String, u64>) -> u64 {
     let mut bytes = 0u64;
     for _ in 0..64 {
         kernel.run(now);
+        let at = std::time::Instant::now();
         let text = kernel.take().unwrap();
+        P086_TAKE_NS.with(|t| t.set(t.get() + at.elapsed().as_nanos() as u64));
         bytes += text.len() as u64;
         let outs = parsed(&text);
         let outs = outs.as_array().unwrap();
@@ -1776,6 +1783,7 @@ fn p_086_trait_wars_open_and_pan_workload() {
     println!("P086 boot_ms={boot_ms:.1} open_ms={open_ms:.1} open_kb={:.1} start_ms={start_ms:.1} start_kb={:.1}", open_bytes as f64 / 1024.0, start_bytes as f64 / 1024.0);
     println!("P086 pans={pans} moves={moves} pan_ms={pan_ms:.1} per_move_ms={:.3} pan_kb={:.1} per_move_kb={:.2}", pan_ms / moves as f64, pan_bytes as f64 / 1024.0, pan_bytes as f64 / 1024.0 / moves as f64);
     println!("P086 outs {kinds:?}");
+    println!("P086 take_ms_total={:.1}", P086_TAKE_NS.with(|t| t.get()) as f64 / 1e6);
     if tracing {
         let items = parsed(&kernel.take_trace().unwrap());
         let mut by_event = std::collections::BTreeMap::<String, u64>::new();

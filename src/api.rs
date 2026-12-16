@@ -502,7 +502,7 @@ impl KernelApi {
 
     /// The trace items recorded since the last take, in dispatch order, as a JSON array.
     pub fn take_trace(&self) -> Result<String, String> {
-        serde_json::to_string(&self.trace.take()).map_err(|e| format!("trace items: {e}"))
+        to_json(&self.trace.take()).map_err(|e| format!("trace items: {e}"))
     }
 
     /// Measure each recorded dispatch while on (EXEC-COST-1).
@@ -533,7 +533,7 @@ impl KernelApi {
                 view
             })
             .collect();
-        serde_json::to_string(&views).map_err(|e| format!("trace items: {e}"))
+        to_json(&views).map_err(|e| format!("trace items: {e}"))
     }
 
     /// The host's cost meter for this kernel (EXEC-COST-1).
@@ -1329,7 +1329,7 @@ pub fn expand_fx_layer(
     let expanded =
         orbital_canvas::fx_projection::expand_layer(&layer, epoch_now_ms, dimension, tile_width)
             .map_err(|e| e.to_string())?;
-    serde_json::to_string(&expanded).map_err(|e| e.to_string())
+    to_json(&expanded)
 }
 
 pub fn resolve_fx_view(item_json: &str, presets_json: Option<&str>) -> Result<String, String> {
@@ -1338,11 +1338,7 @@ pub fn resolve_fx_view(item_json: &str, presets_json: Option<&str>) -> Result<St
         .map(serde_json::from_str::<Vec<serde_json::Value>>)
         .transpose()
         .map_err(|e| e.to_string())?;
-    serde_json::to_string(&orbital_canvas::fx_projection::resolve_view(
-        &item,
-        presets.as_deref(),
-    ))
-    .map_err(|e| e.to_string())
+    to_json(&orbital_canvas::fx_projection::resolve_view(&item, presets.as_deref()))
 }
 
 pub fn fx_lifecycle(view_json: &str, epoch_now_ms: f64, tick_ms: f64) -> Result<String, String> {
@@ -1352,7 +1348,7 @@ pub fn fx_lifecycle(view_json: &str, epoch_now_ms: f64, tick_ms: f64) -> Result<
     let view: serde_json::Value = serde_json::from_str(view_json).map_err(|e| e.to_string())?;
     let lifecycle = orbital_canvas::fx_projection::lifecycle_view(&view, epoch_now_ms, tick_ms)
         .map_err(|e| e.to_string())?;
-    serde_json::to_string(&lifecycle).map_err(|e| e.to_string())
+    to_json(&lifecycle)
 }
 
 pub fn fx_hash01(seed: &str, salt: u32) -> f64 {
@@ -1500,7 +1496,7 @@ fn language(code: &str) -> Result<&'static orbital_core::i18n::lang::Lang, Strin
 
 /// The tokens of a `.lolo` source (`LoloToken[]` as JSON); never fails, so an editor buffer mid-keystroke still lexes.
 pub fn lex_lolo(source: &str) -> Result<String, String> {
-    serde_json::to_string(&orbital_core::i18n::localize_lolo::lex(source)).map_err(|e| e.to_string())
+    to_json(&orbital_core::i18n::localize_lolo::lex(source))
 }
 
 /// An English `.lolo` source rendered in `lang`, formatting preserved byte for byte.
@@ -1510,7 +1506,7 @@ pub fn localize_lolo(source: &str, lang: &str) -> Result<String, String> {
 
 /// The English -> native word map of `lang` (an object as JSON): each entry the parser reads back as the same word.
 pub fn localize_map(lang: &str) -> Result<String, String> {
-    serde_json::to_string(&orbital_core::i18n::localize_lolo::localize_map(language(lang)?)).map_err(|e| e.to_string())
+    to_json(&orbital_core::i18n::localize_lolo::localize_map(language(lang)?))
 }
 
 /// An English `.orb` document (JSON) rendered in `lang`.

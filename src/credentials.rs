@@ -332,6 +332,7 @@ mod tests {
             }
         }
 
+        #[allow(clippy::disallowed_methods)]
         fn json(&self) -> String {
             serde_json::to_string(&self.0).unwrap()
         }
