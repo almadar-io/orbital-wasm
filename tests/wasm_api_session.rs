@@ -1694,3 +1694,84 @@ fn control_a_port_without_a_meter_reports_no_stages() {
     let _ = kernel.take().unwrap();
     assert_eq!(kernel.dispatch_stages(), None, "no meter, no timing");
 }
+
+/// Runs what was posted at `now` and answers what the port asks (register refused, every leg `{ success: true }`), until
+/// nothing is left; answers the outs' kinds and the bytes of text the host read.
+fn p_086_drive(kernel: &KernelApi, now: u64, kinds: &mut std::collections::BTreeMap<String, u64>) -> u64 {
+    let mut bytes = 0u64;
+    for _ in 0..64 {
+        kernel.run(now);
+        let text = kernel.take().unwrap();
+        bytes += text.len() as u64;
+        let outs = parsed(&text);
+        let outs = outs.as_array().unwrap();
+        if outs.is_empty() {
+            break;
+        }
+        for out in outs {
+            let kind = out["kind"].as_str().unwrap_or("?").to_string();
+            match kind.as_str() {
+                "register" => {
+                    kernel.post(&json!({ "kind": "registered", "answer": { "kind": "answered", "status": 404, "body": "" } }).to_string()).unwrap();
+                }
+                "post" => {
+                    let body = json!({ "success": true }).to_string();
+                    kernel.post(&json!({ "kind": "answer", "ask": out["ask"], "answer": { "kind": "answered", "status": 200, "body": body } }).to_string()).unwrap();
+                }
+                _ => {}
+            }
+            *kinds.entry(kind).or_default() += 1;
+        }
+    }
+    bytes
+}
+
+/// P-086: the measured workload. Opens a program's first page through the port as the browser does (enter, then mount),
+/// starts a game (`TW_START`) and drags the board `P086_PANS` times (down, 30 moves 12 px apart at 16 ms, up), then
+/// prints each phase's wall time and answer bytes. Run by hand: `P086_PROGRAM=<resolved trait-wars.json> cargo test -p
+/// orbital-wasm --test wasm_api_session --release -- --ignored p_086_ --nocapture`; profile the test binary with samply.
+#[test]
+#[ignore]
+fn p_086_trait_wars_open_and_pan_workload() {
+    let path = std::env::var("P086_PROGRAM").expect("P086_PROGRAM names a resolved program");
+    let pans: u64 = std::env::var("P086_PANS").ok().and_then(|n| n.parse().ok()).unwrap_or(20);
+    let schema = std::fs::read_to_string(&path).unwrap();
+    let program = parsed(&schema);
+    let traits: Vec<Value> = program["orbitals"][0]["pages"][0]["traits"].as_array().unwrap().iter().map(|t| t["ref"].clone()).collect();
+    let mut kinds = std::collections::BTreeMap::new();
+    let mut now = 0u64;
+    let started = std::time::Instant::now();
+    let kernel = KernelApi::new(&schema, "tab").unwrap();
+    let boot_ms = started.elapsed().as_secs_f64() * 1e3;
+    let at = std::time::Instant::now();
+    let entered = parsed(&kernel.enter(Some("/"), "page", &Value::Array(traits).to_string()).unwrap());
+    kernel.post(&json!({ "kind": "mount", "route": "/", "seeds": entered["seeds"] }).to_string()).unwrap();
+    let open_bytes = p_086_drive(&kernel, now, &mut kinds);
+    let open_ms = at.elapsed().as_secs_f64() * 1e3;
+    let at = std::time::Instant::now();
+    kernel.post(&json!({ "kind": "dispatch", "trait": "Game", "event": "TW_START", "payload": {} }).to_string()).unwrap();
+    let start_bytes = p_086_drive(&kernel, now, &mut kinds);
+    let start_ms = at.elapsed().as_secs_f64() * 1e3;
+    let pointer = |kind: &str, x: f64, y: f64| json!({ "kind": "dispatch", "trait": "Game", "event": "RASM_POINTER", "payload": { "kind": kind, "id": "board:hit", "x": x, "y": y } }).to_string();
+    let at = std::time::Instant::now();
+    let mut pan_bytes = 0u64;
+    let mut moves = 0u64;
+    for pan in 0..pans {
+        let (x0, y0) = (400.0, 300.0 + (pan % 5) as f64 * 10.0);
+        kernel.post(&pointer("down", x0, y0)).unwrap();
+        pan_bytes += p_086_drive(&kernel, now, &mut kinds);
+        for step in 1..=30u64 {
+            now += 16;
+            kernel.post(&pointer("move", x0 + 12.0 * step as f64, y0 + 6.0 * step as f64)).unwrap();
+            kernel.post(&json!({ "kind": "wake" }).to_string()).unwrap();
+            pan_bytes += p_086_drive(&kernel, now, &mut kinds);
+            moves += 1;
+        }
+        kernel.post(&pointer("up", x0 + 360.0, y0 + 180.0)).unwrap();
+        pan_bytes += p_086_drive(&kernel, now, &mut kinds);
+    }
+    let pan_ms = at.elapsed().as_secs_f64() * 1e3;
+    println!("P086 boot_ms={boot_ms:.1} open_ms={open_ms:.1} open_kb={:.1} start_ms={start_ms:.1} start_kb={:.1}", open_bytes as f64 / 1024.0, start_bytes as f64 / 1024.0);
+    println!("P086 pans={pans} moves={moves} pan_ms={pan_ms:.1} per_move_ms={:.3} pan_kb={:.1} per_move_kb={:.2}", pan_ms / moves as f64, pan_bytes as f64 / 1024.0, pan_bytes as f64 / 1024.0 / moves as f64);
+    println!("P086 outs {kinds:?}");
+}
