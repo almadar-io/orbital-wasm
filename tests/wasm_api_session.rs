@@ -1853,6 +1853,13 @@ fn p_086_print_parts(phase: &str) {
     }
 }
 
+/// Enters `page` at `route` and posts its mount, as the browser does for a first paint.
+fn p_086_enter(kernel: &KernelApi, page: &Value, route: &str) {
+    let traits: Vec<Value> = page["traits"].as_array().unwrap().iter().map(|t| t["ref"].clone()).collect();
+    let entered = parsed(&kernel.enter(Some(route), "page", &Value::Array(traits).to_string()).unwrap());
+    kernel.post(&json!({ "kind": "mount", "route": route, "seeds": entered["seeds"] }).to_string()).unwrap();
+}
+
 /// P-086: the measured workload. Opens a program's first page through the port as the browser does (enter, then mount),
 /// starts a game (`TW_START`) and drags the board `P086_PANS` times (down, 30 moves 12 px apart at 16 ms, up), then
 /// prints each phase's wall time and answer bytes. Run by hand: `P086_PROGRAM=<resolved trait-wars.json> cargo test -p
@@ -1864,7 +1871,6 @@ fn p_086_trait_wars_open_and_pan_workload() {
     let pans: u64 = std::env::var("P086_PANS").ok().and_then(|n| n.parse().ok()).unwrap_or(20);
     let schema = std::fs::read_to_string(&path).unwrap();
     let program = parsed(&schema);
-    let traits: Vec<Value> = program["orbitals"][0]["pages"][0]["traits"].as_array().unwrap().iter().map(|t| t["ref"].clone()).collect();
     let mut kinds = std::collections::BTreeMap::new();
     let mut now = 0u64;
     let started = std::time::Instant::now();
@@ -1873,8 +1879,7 @@ fn p_086_trait_wars_open_and_pan_workload() {
     kernel.set_trace_on(tracing);
     let boot_ms = started.elapsed().as_secs_f64() * 1e3;
     let at = std::time::Instant::now();
-    let entered = parsed(&kernel.enter(Some("/"), "page", &Value::Array(traits).to_string()).unwrap());
-    kernel.post(&json!({ "kind": "mount", "route": "/", "seeds": entered["seeds"] }).to_string()).unwrap();
+    p_086_enter(&kernel, &program["orbitals"][0]["pages"][0], "/");
     let open_bytes = p_086_drive(&kernel, now, &mut kinds);
     p_086_print_parts("open");
     let open_ms = at.elapsed().as_secs_f64() * 1e3;
@@ -1922,4 +1927,32 @@ fn p_086_trait_wars_open_and_pan_workload() {
         }
         println!("P086 dispatches {by_event:?}");
     }
+}
+
+/// P-086: measures a page's first paint natively (`P086_ROUTE`, `P086_REPEAT` fresh kernels) so it can be profiled with samply.
+#[test]
+#[ignore]
+fn p_086_page_open_workload() {
+    let path = std::env::var("P086_PROGRAM").expect("P086_PROGRAM names a resolved program");
+    let route = std::env::var("P086_ROUTE").unwrap_or_else(|_| "/".to_string());
+    let repeat: u64 = std::env::var("P086_REPEAT").ok().and_then(|n| n.parse().ok()).unwrap_or(20);
+    let schema = std::fs::read_to_string(&path).unwrap();
+    let program = parsed(&schema);
+    let mut kinds = std::collections::BTreeMap::new();
+    let page = program["orbitals"].as_array().unwrap().iter().flat_map(|o| o["pages"].as_array().unwrap()).find(|p| p["path"] == route.as_str()).expect("no page at P086_ROUTE");
+    let mut times = Vec::new();
+    for run in 0..repeat {
+        let at = std::time::Instant::now();
+        let kernel = KernelApi::new(&schema, "tab").unwrap();
+        p_086_enter(&kernel, page, &route);
+        let bytes = p_086_drive(&kernel, 0, &mut kinds);
+        let ms = at.elapsed().as_secs_f64() * 1e3;
+        println!("P086 run={run} open_ms={ms:.1} open_kb={:.1}", bytes as f64 / 1024.0);
+        times.push(ms);
+    }
+    let mean = times.iter().sum::<f64>() / times.len() as f64;
+    let min = times.iter().cloned().fold(f64::INFINITY, f64::min);
+    let max = times.iter().cloned().fold(0.0, f64::max);
+    println!("P086 route={route} repeat={repeat} mean_ms={mean:.1} min_ms={min:.1} max_ms={max:.1}");
+    println!("P086 outs {kinds:?}");
 }
