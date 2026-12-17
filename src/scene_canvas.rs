@@ -63,6 +63,24 @@ impl SceneCanvas {
         self.inner.set_motion(enabled);
     }
 
+    /// Material pipelines built so far: each is a shader compile on the GPU.
+    #[wasm_bindgen(js_name = materialsMade)]
+    pub fn materials_made(&self) -> f64 {
+        self.inner.materials_made() as f64
+    }
+
+    /// Turns the per-frame cost probe on or off (`?perf=1`).
+    #[wasm_bindgen(js_name = setFrameProbe)]
+    pub fn set_frame_probe(&mut self, on: bool) {
+        self.inner.set_frame_probe(on);
+    }
+
+    /// The probe's last frame: `[acquireMs, encodeMs, gpuDoneCount, lastGpuMs, materialsMade]`; empty when off.
+    #[wasm_bindgen(js_name = frameTimings)]
+    pub fn frame_timings(&self) -> Vec<f64> {
+        self.inner.frame_timings()
+    }
+
     /// Advances the scene clock to `now_ms` (`performance.now()`) with the page clock `epoch_ms`
     /// (`performance.timeOrigin + now`); true while the page should keep drawing.
     pub fn frame(&mut self, now_ms: f64, epoch_ms: f64) -> bool {
