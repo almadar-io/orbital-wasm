@@ -10,6 +10,13 @@ use orbital_wasm::api::{
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+#[global_allocator]
+static ALLOC: orbital_core::alloc_meter::CountingAlloc<std::alloc::System> = orbital_core::alloc_meter::CountingAlloc::thread_only(std::alloc::System);
+
+fn p_086_allocs() -> usize {
+    orbital_core::alloc_meter::thread_counts().allocs
+}
+
 fn embed_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../orbital-core/tests/fixtures/embed")
 }
@@ -1879,6 +1886,7 @@ fn p_086_trait_wars_open_and_pan_workload() {
     kernel.set_trace_on(tracing);
     let boot_ms = started.elapsed().as_secs_f64() * 1e3;
     let at = std::time::Instant::now();
+    let open_allocs = p_086_allocs();
     p_086_enter(&kernel, &program["orbitals"][0]["pages"][0], "/");
     let open_bytes = p_086_drive(&kernel, now, &mut kinds);
     p_086_print_parts("open");
@@ -1888,7 +1896,9 @@ fn p_086_trait_wars_open_and_pan_workload() {
     let start_bytes = p_086_drive(&kernel, now, &mut kinds);
     let start_ms = at.elapsed().as_secs_f64() * 1e3;
     let pointer = |kind: &str, x: f64, y: f64| json!({ "kind": "dispatch", "trait": "Game", "event": "RASM_POINTER", "payload": { "kind": kind, "id": "board:hit", "x": x, "y": y } }).to_string();
+    let open_allocs = p_086_allocs() - open_allocs;
     let at = std::time::Instant::now();
+    let pan_allocs = p_086_allocs();
     let mut pan_bytes = 0u64;
     let mut moves = 0u64;
     for pan in 0..pans {
@@ -1906,7 +1916,9 @@ fn p_086_trait_wars_open_and_pan_workload() {
         pan_bytes += p_086_drive(&kernel, now, &mut kinds);
     }
     let pan_ms = at.elapsed().as_secs_f64() * 1e3;
+    let pan_allocs = p_086_allocs() - pan_allocs;
     p_086_print_parts("pan");
+    println!("P086 open_allocs={open_allocs} pan_allocs={pan_allocs} per_move_allocs={}", pan_allocs as u64 / moves.max(1));
     println!("P086 boot_ms={boot_ms:.1} open_ms={open_ms:.1} open_kb={:.1} start_ms={start_ms:.1} start_kb={:.1}", open_bytes as f64 / 1024.0, start_bytes as f64 / 1024.0);
     println!("P086 pans={pans} moves={moves} pan_ms={pan_ms:.1} per_move_ms={:.3} pan_kb={:.1} per_move_kb={:.2}", pan_ms / moves as f64, pan_bytes as f64 / 1024.0, pan_bytes as f64 / 1024.0 / moves as f64);
     println!("P086 outs {kinds:?}");
@@ -1943,11 +1955,14 @@ fn p_086_page_open_workload() {
     let mut times = Vec::new();
     for run in 0..repeat {
         let at = std::time::Instant::now();
+        let allocs = p_086_allocs();
         let kernel = KernelApi::new(&schema, "tab").unwrap();
+        let load_allocs = p_086_allocs() - allocs;
         p_086_enter(&kernel, page, &route);
         let bytes = p_086_drive(&kernel, 0, &mut kinds);
         let ms = at.elapsed().as_secs_f64() * 1e3;
-        println!("P086 run={run} open_ms={ms:.1} open_kb={:.1}", bytes as f64 / 1024.0);
+        let allocs = p_086_allocs() - allocs;
+        println!("P086 run={run} open_ms={ms:.1} open_kb={:.1} load_allocs={load_allocs} open_allocs={allocs}", bytes as f64 / 1024.0);
         times.push(ms);
     }
     let mean = times.iter().sum::<f64>() / times.len() as f64;
