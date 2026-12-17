@@ -268,6 +268,12 @@ impl Kernel {
         self.pumped(self.api.next_fold().map_err(js))
     }
 
+    /// The last dispatch's kernel run, answer encode (ns) and answer size (bytes), as JSON; null without a cost meter.
+    #[wasm_bindgen(js_name = dispatchStages)]
+    pub fn dispatch_stages(&self) -> Option<String> {
+        self.api.dispatch_stages().and_then(|s| serde_json::to_string(&s).ok())
+    }
+
     /// The held render values (EXEC-DIST-16) the kernel has let go of since the last call: a JSON array of ids.
     #[wasm_bindgen(js_name = heldReleased)]
     pub fn held_released(&self) -> String {

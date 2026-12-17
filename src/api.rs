@@ -42,6 +42,17 @@ pub struct KernelApi {
     trace: std::sync::Arc<orbital_core::runtime::dispatch_trace::TraceFeed>,
     held: Mutex<orbital_core::held_values::HeldValues>,
     blobs: Mutex<orbital_core::blobs::Blobs>,
+    stages: Mutex<Option<DispatchStages>>,
+}
+
+/// The last dispatch's time reading the host's text, in the kernel and encoding its answer, and the answer's size (EXEC-COST-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DispatchStages {
+    pub read_ns: u64,
+    pub run_ns: u64,
+    pub encode_ns: u64,
+    pub bytes: u64,
 }
 
 fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
@@ -100,7 +111,41 @@ impl KernelApi {
             trace,
             held: Mutex::new(orbital_core::held_values::HeldValues::new()),
             blobs: Mutex::new(orbital_core::blobs::Blobs::new()),
+            stages: Mutex::new(None),
         })
+    }
+
+    /// The last dispatch's stages, when the kernel has a cost meter.
+    pub fn dispatch_stages(&self) -> Option<DispatchStages> {
+        self.stages.lock().ok().and_then(|s| *s)
+    }
+
+    /// Reads the host's text, runs, then encodes the answer; with a cost meter, records each span and the answer's size.
+    fn staged<I, T: Serialize>(
+        &self,
+        read: impl FnOnce() -> Result<I, String>,
+        run: impl FnOnce(I) -> Result<T, String>,
+    ) -> Result<String, String> {
+        let meter = self.embedded.kernel().cost_meter();
+        let at = || meter.as_ref().map(|m| m.now_ns());
+        let start = at();
+        let input = read()?;
+        let read_at = at();
+        let answer = run(input)?;
+        let ran = at();
+        let text = self.json(&answer)?;
+        if let (Some(start), Some(read_at), Some(ran), Some(end)) = (start, read_at, ran, at()) {
+            let stages = DispatchStages {
+                read_ns: read_at - start,
+                run_ns: ran - read_at,
+                encode_ns: end - ran,
+                bytes: text.len() as u64,
+            };
+            if let Ok(mut slot) = self.stages.lock() {
+                *slot = Some(stages);
+            }
+        }
+        Ok(text)
     }
 
     fn record<T>(&self, result: Result<T, String>) -> Result<T, String> {
@@ -124,7 +169,7 @@ impl KernelApi {
     ) -> Result<String, String> {
         self.record((|| {
             self.embedded.owning_orbital(trait_name)?;
-            self.json(&self.embedded.dispatch_held(trait_name, entity_id, event, ticket)?)
+            self.staged(|| Ok(()), |()| self.embedded.dispatch_held(trait_name, entity_id, event, ticket))
         })())
     }
 
@@ -143,14 +188,12 @@ impl KernelApi {
     ) -> Result<String, String> {
         self.record((|| {
             self.embedded.owning_orbital(trait_name)?;
-            let payload: Value = match payload_json {
-                Some(s) if !s.is_empty() => parse(s, "payload_json")?,
-                _ => Value::Null,
-            };
-            self.json(
-                &self
-                    .embedded
-                    .dispatch(trait_name, entity_id, event, payload)?,
+            self.staged(
+                || match payload_json {
+                    Some(s) if !s.is_empty() => parse::<Value>(s, "payload_json"),
+                    _ => Ok(Value::Null),
+                },
+                |payload| self.embedded.dispatch(trait_name, entity_id, event, payload),
             )
         })())
     }

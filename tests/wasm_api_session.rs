@@ -1445,3 +1445,49 @@ fn control_a_kernel_that_keeps_nothing_writes_the_canvas_drawables_out() {
     assert_eq!(drawables[0]["text"], json!("hi"), "nothing declared, the drawables are written out: {drawables}");
     assert!(kernel.keep_scenes("{not json").is_err(), "edge: a malformed declaration is refused");
 }
+
+/// A meter whose clock moves 1 µs per reading, so each timed stage reads a known nonzero span.
+struct Ticking(std::sync::atomic::AtomicU64);
+
+impl orbital_core::cost::CostMeter for Ticking {
+    fn now_ns(&self) -> u64 {
+        self.0.fetch_add(1_000, std::sync::atomic::Ordering::SeqCst)
+    }
+    fn allocations(&self) -> (u64, u64) {
+        (0, 0)
+    }
+}
+
+fn first_dispatch_of(script: &Value) -> &Value {
+    script["steps"].as_array().unwrap().iter().find(|s| s["op"] == "dispatch").expect("a dispatch step")
+}
+
+#[test]
+fn a_dispatch_reports_its_kernel_run_and_its_encode_apart_with_the_answers_size() {
+    let script = read_json(&embed_dir().join("scripts/rollback.json"));
+    let schema = std::fs::read_to_string(embed_dir().join("resolved").join(format!("{}.json", script["schema"].as_str().unwrap()))).unwrap();
+    let kernel = KernelApi::new(&schema, script["clientId"].as_str().unwrap()).unwrap();
+    kernel.set_cost_meter(Some(std::sync::Arc::new(Ticking(std::sync::atomic::AtomicU64::new(0)))));
+    assert_eq!(kernel.dispatch_stages(), None, "edge: nothing is reported before a dispatch");
+    let d = first_dispatch_of(&script);
+    let payload = d.get("payload").map(Value::to_string);
+    let answer = kernel
+        .dispatch(d["trait"].as_str().unwrap(), d.get("entityId").and_then(Value::as_str), d["event"].as_str().unwrap(), payload.as_deref())
+        .unwrap();
+    let stages = kernel.dispatch_stages().expect("a dispatch with a meter reports its stages");
+    assert!(stages.run_ns > 0, "the kernel run is timed: {stages:?}");
+    assert!(stages.encode_ns > 0, "the encode is timed apart from the run: {stages:?}");
+    assert!(stages.read_ns > 0, "reading the posted payload is timed apart too: {stages:?}");
+    assert_eq!(stages.bytes, answer.len() as u64, "the size is the answer the host reads");
+}
+
+#[test]
+fn control_a_kernel_without_a_meter_reports_no_stages() {
+    let script = read_json(&embed_dir().join("scripts/rollback.json"));
+    let schema = std::fs::read_to_string(embed_dir().join("resolved").join(format!("{}.json", script["schema"].as_str().unwrap()))).unwrap();
+    let kernel = KernelApi::new(&schema, script["clientId"].as_str().unwrap()).unwrap();
+    let d = first_dispatch_of(&script);
+    let payload = d.get("payload").map(Value::to_string);
+    let _ = kernel.dispatch(d["trait"].as_str().unwrap(), d.get("entityId").and_then(Value::as_str), d["event"].as_str().unwrap(), payload.as_deref());
+    assert_eq!(kernel.dispatch_stages(), None, "no meter, no timing");
+}
