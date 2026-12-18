@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 static ALLOC: orbital_core::alloc_meter::CountingAlloc<std::alloc::System> = orbital_core::alloc_meter::CountingAlloc::thread_only(std::alloc::System);
 
 fn p_086_allocs() -> usize {
+    orbital_core::alloc_meter::set_metering(true);
     orbital_core::alloc_meter::thread_counts().allocs
 }
 
@@ -1080,6 +1081,10 @@ fn a_render_repeats_a_held_program_by_reference_and_releases_it_when_the_row_let
     let text = kernel.dispatch("Viewer", None, "LOAD", Some(&json!({ "program": other }).to_string())).unwrap();
     assert_eq!(rendered_program(&host.read(&text)), other);
     assert_ne!(held_id(&held_leaf(&parsed(&text))), crm);
+    for n in 0..70 {
+        let filler = json!({ "name": format!("p{n}"), "traits": [] });
+        let _ = kernel.dispatch("Viewer", None, "LOAD", Some(&json!({ "program": filler }).to_string())).unwrap();
+    }
     let _ = kernel.dispatch("Viewer", None, "SHOW", None).unwrap();
     assert!(parsed(&kernel.held_released()).as_array().unwrap().contains(&json!(crm)));
 }

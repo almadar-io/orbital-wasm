@@ -37,7 +37,9 @@ fn report_panics() {
     #[cfg(target_arch = "wasm32")]
     console_log::install();
     #[cfg(target_arch = "wasm32")]
-    orbital_core::alloc_meter::declare_installed();
+    {
+        orbital_core::alloc_meter::declare_installed();
+    }
 }
 
 /// The browser kernel's cost meter (EXEC-COST-1): `performance.now()`, the clock a Chrome trace aligns to, and this
@@ -462,6 +464,12 @@ impl Kernel {
     #[wasm_bindgen(js_name = setTraceOn)]
     pub fn set_trace_on(&self, on: bool) {
         self.api.set_trace_on(on);
+    }
+
+    /// Declare that the host observes transitions: local answers carry `transitions[]` only then.
+    #[wasm_bindgen(js_name = setObservesTransitions)]
+    pub fn set_observes_transitions(&self, on: bool) {
+        self.api.set_observes_transitions(on);
     }
 
     /// Measure each recorded dispatch while on (EXEC-COST-1).

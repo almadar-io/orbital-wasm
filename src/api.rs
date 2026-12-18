@@ -251,6 +251,9 @@ impl KernelApi {
     /// Everything the port asks of the host now, in order, as one JSON array of `ClientOut`.
     pub fn take(&self) -> Result<String, String> {
         let outs: Vec<orbital_core::client::ClientOut> = std::iter::from_fn(|| self.port.take()).collect();
+        if outs.is_empty() {
+            return Ok("[]".to_string());
+        }
         let meter = self.embedded().kernel().cost_meter();
         let start = meter.as_ref().map(|m| m.now_ns());
         let text = self.record(self.json(&outs))?;
@@ -507,6 +510,9 @@ impl KernelApi {
 
     /// Measure each recorded dispatch while on (EXEC-COST-1).
     pub fn set_trace_cost(&self, on: bool) {
+        if on {
+            orbital_core::alloc_meter::set_metering(true);
+        }
         self.trace.set_cost(on);
     }
 
@@ -544,6 +550,11 @@ impl KernelApi {
     /// Carry each hop's `@entity` before and after it on the dispatch's transitions, for a verifier (EXEC-STEP-10).
     pub fn set_record_entity_after(&self, record: bool) {
         self.embedded().set_record_entity_after(record);
+    }
+
+    /// Declare that the host observes transitions: local answers carry `transitions[]` only then.
+    pub fn set_observes_transitions(&self, on: bool) {
+        self.port.kernel().set_observes_transitions(on);
     }
 
     /// Carry each executed hop's effects on the dispatch's transitions, for a verifier or debugger (P-049).
