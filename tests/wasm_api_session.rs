@@ -765,7 +765,7 @@ fn visible_schema() -> String {
         json!({
             "name": name, "linkedEntity": "E", "dispatch": "client",
             "stateMachine": { "states": [{ "name": "on", "isInitial": true }], "transitions": [] },
-            "ticks": [{ "name": "beat", "interval": 0, "whileVisible": visible, "effects": [["set", "@entity.n", 1]] }]
+            "ticks": [{ "name": "beat", "interval": "frame", "whileVisible": visible, "effects": [["set", "@entity.n", 1]] }]
         })
     };
     json!({
