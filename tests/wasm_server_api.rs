@@ -663,7 +663,7 @@ fn inbound_step_waits_on_the_clock_only_while_a_background_tick_runs_and_the_hoo
         serde_json::from_str(&api.inbound_step(&json!({ "route": route, "emitted": emitted }).to_string(), 0).unwrap()).unwrap()
     };
     let mut program = schema();
-    program["orbitals"][0]["traits"][0]["ticks"] = json!([{ "name": "poll", "interval": 1000, "runsInBackground": true, "appliesTo": ["saved"], "effects": [] }]);
+    program["orbitals"][0]["traits"][0]["ticks"] = json!([{ "name": "poll", "interval": 1000, "runsInBackground": true, "appliesTo": ["saved"], "effects": [["set", "@entity.title", "polled"]] }]);
     let (server, _cache) = stored(&program);
     assert_eq!(progress(&server.start("Main", &save()).unwrap())["status"], "done", "the hook's event leaves Draft in saved");
     server.api().drive_due(0).unwrap();
@@ -679,7 +679,7 @@ fn inbound_step_waits_on_the_clock_only_while_a_background_tick_runs_and_the_hoo
 #[test]
 fn drive_due_hands_a_due_tick_as_its_run_tick_request_once_at_its_instant() {
     let mut program = schema();
-    program["orbitals"][0]["traits"][0]["ticks"] = json!([{ "name": "beat", "interval": 1000, "runsInBackground": true, "effects": [] }]);
+    program["orbitals"][0]["traits"][0]["ticks"] = json!([{ "name": "beat", "interval": 1000, "runsInBackground": true, "effects": [["set", "@entity.title", "beat"]] }]);
     let api = ServerApi::new(&program.to_string()).unwrap();
     let drive = |now: u64| -> Value { serde_json::from_str(&api.drive_due(now).unwrap()).unwrap() };
     let none = |driven: &Value| driven["requests"].as_object().unwrap().values().all(|list| list.as_array().unwrap().is_empty());
