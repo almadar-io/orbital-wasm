@@ -1536,7 +1536,7 @@ fn measure_the_client_program_start() {
 }
 
 #[test]
-#[ignore = "K7 measurement: JSON vs CBOR on the frame wire; run by name, prints bytes and timings"]
+#[ignore = "tool: K7 measurement: JSON vs CBOR on the frame wire; run by name, prints bytes and timings"]
 fn k7_frame_wire_json_vs_cbor_size_and_time() {
     let mut scripts: Vec<PathBuf> = std::fs::read_dir(embed_dir().join("scripts"))
         .unwrap()
@@ -1877,7 +1877,7 @@ fn p_086_enter(kernel: &KernelApi, page: &Value, route: &str) {
 /// prints each phase's wall time and answer bytes. Run by hand: `P086_PROGRAM=<resolved trait-wars.json> cargo test -p
 /// orbital-wasm --test wasm_api_session --release -- --ignored p_086_ --nocapture`; profile the test binary with samply.
 #[test]
-#[ignore]
+#[ignore = "tool: measures the trait-wars open and pan workload"]
 fn p_086_trait_wars_open_and_pan_workload() {
     let path = std::env::var("P086_PROGRAM").expect("P086_PROGRAM names a resolved program");
     let pans: u64 = std::env::var("P086_PANS").ok().and_then(|n| n.parse().ok()).unwrap_or(20);
@@ -1948,7 +1948,7 @@ fn p_086_trait_wars_open_and_pan_workload() {
 
 /// P-086: measures a page's first paint natively (`P086_ROUTE`, `P086_REPEAT` fresh kernels) so it can be profiled with samply.
 #[test]
-#[ignore]
+#[ignore = "tool: measures a page first paint"]
 fn p_086_page_open_workload() {
     let path = std::env::var("P086_PROGRAM").expect("P086_PROGRAM names a resolved program");
     let route = std::env::var("P086_ROUTE").unwrap_or_else(|_| "/".to_string());
