@@ -11,25 +11,32 @@ struct HostRunner {
 }
 
 impl IslandRunner for HostRunner {
-    fn run(&self, key: &str, input: &[u8]) -> Option<Vec<u8>> {
+    fn run(&self, key: &str, input: &[u8], steps_left: u64) -> Option<(Vec<u8>, u64)> {
         let answer = self
             .run
-            .call2(
+            .call3(
                 &JsValue::NULL,
                 &JsValue::from_str(key),
                 &js_sys::Uint8Array::from(input),
+                // A JS number is exact only to 2^53 - 1; past it `BigInt` would wrap the i64 global negative.
+                &JsValue::from_f64(steps_left.min((1 << 53) - 1) as f64),
             )
             .ok()?;
-        answer
+        if answer.is_undefined() {
+            return None;
+        }
+        let memory = js_sys::Reflect::get(&answer, &JsValue::from_str("memory"))
+            .ok()?
             .dyn_into::<js_sys::Uint8Array>()
-            .ok()
-            .map(|memory| memory.to_vec())
+            .ok()?;
+        let used = js_sys::Reflect::get(&answer, &JsValue::from_str("used")).ok()?.as_f64()?;
+        Some((memory.to_vec(), used as u64))
     }
 }
 
 /// Adds the islands of `specs_json` (the program's `islands` asset) to this kernel instance. `run(key, input)` runs
-/// the island of `key` with `input` written from address 0 and answers its memory up to its `heap` export, or
-/// `undefined` when it trapped.
+/// the island of `key` with `input` written from address 0 and `steps_left` (a number) in its `steps_left` global;
+/// answers `{ memory: Uint8Array, used: number }` (memory up to its `heap` export, steps used), or `undefined` when it trapped.
 #[wasm_bindgen(js_name = installIslands)]
 pub fn install_islands(specs_json: &str, run: js_sys::Function) -> Result<(), JsError> {
     let specs: Vec<IslandSpec> =
