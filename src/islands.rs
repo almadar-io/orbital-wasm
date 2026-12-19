@@ -2,8 +2,15 @@
 //! asks, with the kernel's own `pow` as its import (`islandPow`); every decision about when an island answers is the
 //! kernel's (`evaluator::islands`).
 
-use orbital_core::evaluator::islands::{answer_call, install, IslandRunner};
-use orbital_core::ir::step::island::{IslandCall, IslandSpec};
+use orbital_core::evaluator::islands::{answer_bytes, call_value, install, IslandRunner};
+use orbital_core::ir::step::island::{IslandCall, IslandMemory, IslandSpec};
+use orbital_core::json_value::from_json_str;
+use std::borrow::Cow;
+use std::cell::RefCell;
+
+thread_local! {
+    static CALLS: RefCell<Vec<IslandCall>> = const { RefCell::new(Vec::new()) };
+}
 use wasm_bindgen::prelude::*;
 
 struct HostRunner {
@@ -63,14 +70,35 @@ pub fn island_stage(stage: u32) -> u32 {
     u32::try_from(orbital_core::evaluator::islands::stage(stage as usize)).unwrap_or(u32::MAX)
 }
 
-/// The host side of an island's `kernel.call`, as the native runner answers it (`answer_call`): `call_json` is the
-/// island's `calls[index]`, `memory` a view of the island's memory read for the arguments at `args_ptr`, and
-/// `alloc(size)` the island's own `alloc` export. `answer_call` only reads memory, so one copy goes in and only the
-/// result's bytes come back: `{ origin: number, bytes: Uint8Array }` to write at `origin`, or `undefined` for a trap.
+struct JsMemory<'a>(&'a js_sys::Uint8Array);
+
+impl IslandMemory for JsMemory<'_> {
+    fn read(&self, at: u32, len: u32) -> Option<Cow<'_, [u8]>> {
+        let end = at.checked_add(len)?;
+        (end <= self.0.length()).then(|| Cow::Owned(self.0.subarray(at, end).to_vec()))
+    }
+}
+
+/// Keeps one island `calls[i]` (JSON) for `islandCall` and answers its handle; the host registers each call once.
+#[wasm_bindgen(js_name = islandCallRegister)]
+pub fn island_call_register(call_json: &str) -> Result<u32, JsError> {
+    let call: IslandCall = from_json_str(call_json).map_err(|e| JsError::new(&format!("island call: {e}")))?;
+    CALLS.with(|calls| {
+        let mut calls = calls.borrow_mut();
+        calls.push(call);
+        u32::try_from(calls.len() - 1).map_err(|_| JsError::new("island call: too many calls"))
+    })
+}
+
+/// The host side of an island's `kernel.call`, as the native runner answers it (`call_value`, `answer_bytes`): the call
+/// registered as `handle`, `memory` a view of the island's memory read only where the arguments are (`args_ptr`), and
+/// `alloc(size)` the island's own `alloc` export. Answers `{ origin: number, bytes: Uint8Array }` to write at
+/// `origin`, or `undefined` for a trap.
 #[wasm_bindgen(js_name = islandCall)]
-pub fn island_call(call_json: &str, memory: &[u8], args_ptr: u32, alloc: &js_sys::Function) -> Result<JsValue, JsError> {
-    let call: IslandCall = serde_json::from_str(call_json).map_err(|e| JsError::new(&format!("island call: {e}")))?;
-    let answer = answer_call(memory, &call, args_ptr, &mut |size| {
+pub fn island_call(handle: u32, memory: &js_sys::Uint8Array, args_ptr: u32, alloc: &js_sys::Function) -> Result<JsValue, JsError> {
+    let Some(call) = CALLS.with(|calls| calls.borrow().get(handle as usize).cloned()) else { return Ok(JsValue::UNDEFINED) };
+    let Some(value) = call_value(&JsMemory(memory), &call, args_ptr) else { return Ok(JsValue::UNDEFINED) };
+    let answer = answer_bytes(&value, &call, &mut |size| {
         alloc.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(size))).ok()?.as_f64().map(|at| at as u32)
     });
     let Some((origin, bytes)) = answer else { return Ok(JsValue::UNDEFINED) };
