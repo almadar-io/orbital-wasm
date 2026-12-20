@@ -1624,6 +1624,24 @@ fn a_kernel_keeping_orbital_canvases_hands_their_drawables_to_this_module_by_id(
 }
 
 #[test]
+fn a_kept_list_an_expression_built_is_still_held_after_the_answer() {
+    let mut schema: Value = serde_json::from_str(&canvas_program()).unwrap();
+    let transitions = schema["orbitals"][0]["traits"][0]["stateMachine"]["transitions"].as_array_mut().unwrap();
+    let create = transitions.iter_mut().find(|t| t["event"] == "CREATE").unwrap();
+    create["effects"][0][2]["drawables"] = json!(["array/concat",
+        [{ "type": "draw-text", "id": "t", "text": "hi", "position": { "x": 1, "y": 1 } }],
+        [{ "type": "draw-text", "id": "u", "text": "yo", "position": { "x": 2, "y": 2 } }]]);
+    let kernel = KernelApi::new(&schema.to_string(), "c").unwrap();
+    kernel.keep_scenes(r#"[{ "type": "canvas", "props": { "painter": "orbital", "mode": "2d" } }]"#).unwrap();
+    kernel.dispatch("TaskCRUD", None, "INIT", None).unwrap();
+    let answer = parsed(&kernel.dispatch("TaskCRUD", None, "CREATE", None).unwrap());
+    let drawables = canvas_drawables(&answer);
+    let id = drawables["$kept"].as_u64().unwrap_or_else(|| panic!("kept marker, got {drawables} in {answer}"));
+    let list = orbital_core::held_values::kept(id).expect("the kernel holds the list its expression built");
+    assert_eq!(serde_json::to_value(&list).unwrap()[1]["text"], json!("yo"));
+}
+
+#[test]
 fn control_a_kernel_that_keeps_nothing_writes_the_canvas_drawables_out() {
     let kernel = KernelApi::new(&canvas_program(), "c").unwrap();
     kernel.dispatch("TaskCRUD", None, "INIT", None).unwrap();
@@ -1829,6 +1847,12 @@ fn p_086_drive(kernel: &KernelApi, now: u64, kinds: &mut std::collections::BTree
         }
         bytes += text.len() as u64;
         let outs = parsed(&text);
+        if std::env::var("P086_KEEP").is_ok() {
+            for id in text.match_indices(r#""$kept":"#).filter_map(|(i, m): (usize, &str)| text[i + m.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|n| n.parse::<u64>().ok())) {
+                let kinds: Vec<String> = outs.as_array().map(|a| a.iter().filter_map(|o| o["kind"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+                println!("P086 kept {id} held={} in {kinds:?}", orbital_core::held_values::kept(id).is_some());
+            }
+        }
         let outs = outs.as_array().unwrap();
         if outs.is_empty() {
             break;
@@ -1887,6 +1911,9 @@ fn p_086_trait_wars_open_and_pan_workload() {
     let mut now = 0u64;
     let started = std::time::Instant::now();
     let kernel = KernelApi::new(&schema, "tab").unwrap();
+    if std::env::var("P086_KEEP").is_ok() {
+        kernel.keep_scenes(r#"[{ "type": "canvas", "props": { "painter": "orbital", "mode": "2d" } }]"#).unwrap();
+    }
     let tracing = std::env::var("P086_TRACE").is_ok();
     kernel.set_trace_on(tracing);
     let boot_ms = started.elapsed().as_secs_f64() * 1e3;
@@ -1896,6 +1923,13 @@ fn p_086_trait_wars_open_and_pan_workload() {
     let open_bytes = p_086_drive(&kernel, now, &mut kinds);
     p_086_print_parts("open");
     let open_ms = at.elapsed().as_secs_f64() * 1e3;
+    println!("P086 open done");
+    for _ in 0..3 {
+        now += 16;
+        kernel.post(&json!({ "kind": "wake" }).to_string()).unwrap();
+        p_086_drive(&kernel, now, &mut kinds);
+    }
+    println!("P086 after_open_wakes surface={} dialog={} preload={}", kernel.get_state("TraitWarsOrbitalSurface", None), kernel.get_state("Dialog", None), kernel.get_state("Preload", None));
     let at = std::time::Instant::now();
     kernel.post(&json!({ "kind": "dispatch", "trait": "Game", "event": "TW_START", "payload": {} }).to_string()).unwrap();
     let start_bytes = p_086_drive(&kernel, now, &mut kinds);
