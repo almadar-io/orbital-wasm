@@ -1243,26 +1243,6 @@ pub fn os_glob_matches(glob: &str, path: &str) -> bool {
     api::os_glob_matches(glob, path)
 }
 
-#[wasm_bindgen(js_name = expandFxLayer)]
-pub fn expand_fx_layer(
-    layer_json: &str,
-    epoch_now_ms: f64,
-    dimension: &str,
-    tile_width: f64,
-) -> Result<String, JsError> {
-    api::expand_fx_layer(layer_json, epoch_now_ms, dimension, tile_width).map_err(js)
-}
-
-#[wasm_bindgen(js_name = resolveFxView)]
-pub fn resolve_fx_view(item_json: &str, presets_json: Option<String>) -> Result<String, JsError> {
-    api::resolve_fx_view(item_json, presets_json.as_deref()).map_err(js)
-}
-
-#[wasm_bindgen(js_name = fxLifecycle)]
-pub fn fx_lifecycle(view_json: &str, epoch_now_ms: f64, tick_ms: f64) -> Result<String, JsError> {
-    api::fx_lifecycle(view_json, epoch_now_ms, tick_ms).map_err(js)
-}
-
 #[wasm_bindgen(js_name = fxHash01)]
 pub fn fx_hash01(seed: &str, salt: u32) -> f64 {
     api::fx_hash01(seed, salt)

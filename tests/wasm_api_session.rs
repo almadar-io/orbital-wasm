@@ -911,47 +911,10 @@ fn validate_packs_edge_malformed_json_is_an_error_not_a_pass() {
 }
 
 #[test]
-fn fx_projector_api_matches_canvas() {
-    let layer = json!({
-        "tickMs": 500, "fontFamily": "sans-serif", "textColor": "#fff",
-        "items": [{"id":"fx-1","type":"hit","position":{"x":1,"y":0},"vx":0,"vz":0,"gravity":0,"ttl":2,"maxTtl":4,"bornAt":1000}],
-        "presets": [{"type":"hit","shape":"ring","size":0.5,"color":"#fff"}]
-    });
-    let actual =
-        orbital_wasm::api::expand_fx_layer(&layer.to_string(), 1500.0, "2d", 32.0).unwrap();
-    let expected = orbital_canvas::fx_projection::expand_layer(&layer, 1500.0, "2d", 32.0).unwrap();
-    assert_eq!(parsed(&actual), json!(expected));
-    assert!(
-        orbital_wasm::api::expand_fx_layer(&layer.to_string(), 1500.0, "screen", 32.0).is_err()
-    );
-
-    let mut missing = layer.clone();
-    missing.as_object_mut().unwrap().remove("tickMs");
-    let err =
-        orbital_wasm::api::expand_fx_layer(&missing.to_string(), 1500.0, "2d", 32.0).unwrap_err();
-    assert!(err.contains("tickMs"), "{err}");
-
-    let item = &layer["items"][0];
-    let presets = &layer["presets"];
-    let resolved = reported(orbital_wasm::api::resolve_fx_view(
-        &item.to_string(),
-        Some(&presets.to_string()),
-    ));
-    assert_eq!(
-        resolved,
-        orbital_canvas::fx_projection::resolve_view(item, presets.as_array().map(Vec::as_slice))
-    );
-    assert_eq!(
-        reported(orbital_wasm::api::fx_lifecycle(
-            &resolved.to_string(),
-            1500.0,
-            500.0
-        )),
-        orbital_canvas::fx_projection::lifecycle_view(&resolved, 1500.0, 500.0).unwrap()
-    );
+fn fx_hash_api_matches_canvas() {
     assert_eq!(
         orbital_wasm::api::fx_hash01("fx-😀", 7),
-        orbital_canvas::fx_projection::fx_hash01("fx-😀", 7)
+        orbital_canvas::fx_hash::fx_hash01("fx-😀", 7)
     );
 }
 

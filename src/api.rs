@@ -1324,46 +1324,8 @@ pub fn os_stream_ops() -> Result<String, String> {
     orbital_core::embed::os_stream_ops_json()
 }
 
-pub fn expand_fx_layer(
-    layer_json: &str,
-    epoch_now_ms: f64,
-    dimension: &str,
-    tile_width: f64,
-) -> Result<String, String> {
-    if !matches!(dimension, "2d" | "3d") || !epoch_now_ms.is_finite() || !tile_width.is_finite() {
-        return Err(
-            "FX projection needs dimension 2d|3d, a finite paint clock and a finite tile width"
-                .into(),
-        );
-    }
-    let layer: serde_json::Value = serde_json::from_str(layer_json).map_err(|e| e.to_string())?;
-    let expanded =
-        orbital_canvas::fx_projection::expand_layer(&layer, epoch_now_ms, dimension, tile_width)
-            .map_err(|e| e.to_string())?;
-    to_json(&expanded)
-}
-
-pub fn resolve_fx_view(item_json: &str, presets_json: Option<&str>) -> Result<String, String> {
-    let item: serde_json::Value = serde_json::from_str(item_json).map_err(|e| e.to_string())?;
-    let presets = presets_json
-        .map(serde_json::from_str::<Vec<serde_json::Value>>)
-        .transpose()
-        .map_err(|e| e.to_string())?;
-    to_json(&orbital_canvas::fx_projection::resolve_view(&item, presets.as_deref()))
-}
-
-pub fn fx_lifecycle(view_json: &str, epoch_now_ms: f64, tick_ms: f64) -> Result<String, String> {
-    if !epoch_now_ms.is_finite() || !tick_ms.is_finite() {
-        return Err("FX lifecycle needs finite clocks".into());
-    }
-    let view: serde_json::Value = serde_json::from_str(view_json).map_err(|e| e.to_string())?;
-    let lifecycle = orbital_canvas::fx_projection::lifecycle_view(&view, epoch_now_ms, tick_ms)
-        .map_err(|e| e.to_string())?;
-    to_json(&lifecycle)
-}
-
 pub fn fx_hash01(seed: &str, salt: u32) -> f64 {
-    orbital_canvas::fx_projection::fx_hash01(seed, salt)
+    orbital_canvas::fx_hash::fx_hash01(seed, salt)
 }
 
 // Expression evaluation and row access: the kernel's one evaluator over JSON strings, for hosts that bind
