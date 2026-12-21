@@ -176,6 +176,12 @@ impl Kernel {
         api::program_digest(json).map_err(js)
     }
 
+    /// The hash of the program this kernel runs, so the host records what it opened without hashing the bytes again.
+    #[wasm_bindgen(js_name = openedDigest)]
+    pub fn opened_digest(&self) -> Result<String, JsError> {
+        self.api.program_digest().map_err(js)
+    }
+
     #[wasm_bindgen(js_name = holdsProgram)]
     pub fn holds_program(digest: &str) -> bool {
         api::holds_program(digest)
@@ -1061,9 +1067,14 @@ impl Server {
         self.api.drive_due(now_ms.max(0.0) as u64).map_err(js)
     }
 
-    #[wasm_bindgen(js_name = inboundStep)]
-    pub fn inbound_step(&self, step_json: &str, now_ms: f64) -> Result<String, JsError> {
-        self.api.inbound_step(step_json, now_ms.max(0.0) as u64).map_err(js)
+    #[wasm_bindgen(js_name = inboundHold)]
+    pub fn inbound_hold(&self, hold_json: &str, now_ms: f64) -> Result<String, JsError> {
+        self.api.inbound_hold(hold_json, now_ms.max(0.0) as u64).map_err(js)
+    }
+
+    #[wasm_bindgen(js_name = inboundSettle)]
+    pub fn inbound_settle(&self, settle_json: &str, now_ms: f64) -> Result<String, JsError> {
+        self.api.inbound_settle(settle_json, now_ms.max(0.0) as u64).map_err(js)
     }
 
     #[wasm_bindgen(js_name = nextWakeInMs)]

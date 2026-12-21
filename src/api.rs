@@ -159,6 +159,12 @@ impl KernelApi {
         serde_json::Value::from(released).to_string()
     }
 
+    /// The content hash of the program this kernel runs: the name a later open sends in place of the program.
+    pub fn program_digest(&self) -> Result<String, String> {
+        let program = self.program.as_ref().ok_or_else(|| "program-released: this kernel no longer holds its program".to_string())?;
+        ProgramDigest::of(program).map(|d| d.to_hex()).map_err(|e| e.to_string())
+    }
+
     /// Boots a kernel from the whole program, which this module holds from now on so a later open can name it by its hash.
     pub fn new(resolved_schema_json: &str, client_id: &str) -> Result<Self, ApiError> {
         let schema: OrbitalSchema =
@@ -1145,9 +1151,14 @@ impl ServerApi {
         self.record(self.embedded.drive_due_json(now_ms))
     }
 
-    /// Where an inbound delivery stands (`EmbeddedServer::inbound_step_json`): `{ answer }` or `{ wakeInMs }`.
-    pub fn inbound_step(&self, step_json: &str, now_ms: u64) -> Result<String, String> {
-        self.record(self.embedded.inbound_step_json(step_json, now_ms))
+    /// An inbound delivery the host evaluated (`EmbeddedServer::inbound_hold_json`): `{ answer }`, or `{ pending }` while the kernel keeps it open.
+    pub fn inbound_hold(&self, hold_json: &str, now_ms: u64) -> Result<String, String> {
+        self.record(self.embedded.inbound_hold_json(hold_json, now_ms))
+    }
+
+    /// What a wake evaluated, added to the open inbound deliveries (`EmbeddedServer::inbound_settle_json`): the `[{ id, answer }]` it closed.
+    pub fn inbound_settle(&self, settle_json: &str, now_ms: u64) -> Result<String, String> {
+        self.record(self.embedded.inbound_settle_json(settle_json, now_ms))
     }
 
     /// How long after monotonic `now_ms` the host wakes the clock next; `None` while nothing is ever due.

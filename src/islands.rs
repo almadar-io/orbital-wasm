@@ -2,14 +2,32 @@
 //! asks, with the kernel's own `pow` as its import (`islandPow`); every decision about when an island answers is the
 //! kernel's (`evaluator::islands`).
 
+use orbital_core::evaluator::steps::StepMeter;
 use orbital_core::evaluator::islands::{answer_bytes, call_value, install, IslandRunner};
 use orbital_core::ir::step::island::{IslandCall, IslandMemory, IslandSpec};
 use orbital_core::json_value::from_json_str;
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::sync::Arc;
 
 thread_local! {
     static CALLS: RefCell<Vec<IslandCall>> = const { RefCell::new(Vec::new()) };
+    /// The meter of the island run in flight: the JS glue calls `islandCall` back with no per-run handle.
+    static RUNNING: RefCell<Option<Arc<StepMeter>>> = const { RefCell::new(None) };
+}
+
+struct Running(Option<Arc<StepMeter>>);
+
+impl Running {
+    fn enter(meter: Option<&Arc<StepMeter>>) -> Self {
+        Self(RUNNING.with(|running| running.replace(meter.cloned())))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.with(|running| *running.borrow_mut() = self.0.take());
+    }
 }
 use wasm_bindgen::prelude::*;
 
@@ -19,7 +37,8 @@ struct HostRunner {
 }
 
 impl IslandRunner for HostRunner {
-    fn run(&self, key: &str, input: &[u8], steps_left: u64) -> Option<(Vec<u8>, u64)> {
+    fn run(&self, key: &str, input: &[u8], steps_left: u64, meter: Option<&Arc<StepMeter>>) -> Option<(Vec<u8>, u64)> {
+        let _running = Running::enter(meter);
         let answer = self
             .run
             .call3(
@@ -97,7 +116,8 @@ pub fn island_call_register(call_json: &str) -> Result<u32, JsError> {
 #[wasm_bindgen(js_name = islandCall)]
 pub fn island_call(handle: u32, memory: &js_sys::Uint8Array, args_ptr: u32, alloc: &js_sys::Function) -> Result<JsValue, JsError> {
     let Some(call) = CALLS.with(|calls| calls.borrow().get(handle as usize).cloned()) else { return Ok(JsValue::UNDEFINED) };
-    let Some(value) = call_value(&JsMemory(memory), &call, args_ptr) else { return Ok(JsValue::UNDEFINED) };
+    let meter = RUNNING.with(|running| running.borrow().clone());
+    let Some(value) = call_value(&JsMemory(memory), &call, args_ptr, meter.as_ref()) else { return Ok(JsValue::UNDEFINED) };
     let answer = answer_bytes(&value, &call, &mut |size| {
         alloc.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(size))).ok()?.as_f64().map(|at| at as u32)
     });

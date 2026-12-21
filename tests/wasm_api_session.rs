@@ -1385,6 +1385,15 @@ fn a_receiver_without_the_program_refuses_its_hash_and_the_whole_retry_boots() {
 }
 
 #[test]
+fn a_kernel_reports_the_hash_of_the_program_it_opened() {
+    let program = program_named("reports-its-digest");
+    let running = KernelApi::new(&program, "c").unwrap();
+    assert_eq!(running.program_digest().unwrap(), orbital_wasm::api::program_digest(&program).unwrap());
+    let other = KernelApi::new(&program_named("reports-another-digest"), "c").unwrap();
+    assert_ne!(other.program_digest().unwrap(), running.program_digest().unwrap(), "control: another program has another hash");
+}
+
+#[test]
 fn control_a_changed_program_is_sent_whole() {
     let mut sent = Vec::new();
     opened(&program_named("changed-a"), &mut sent).unwrap();
