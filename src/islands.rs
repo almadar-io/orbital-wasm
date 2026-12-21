@@ -3,7 +3,8 @@
 //! kernel's (`evaluator::islands`).
 
 use orbital_core::evaluator::steps::StepMeter;
-use orbital_core::evaluator::islands::{answer_bytes, call_value, install, IslandRunner};
+use crate::Kernel;
+use orbital_core::evaluator::islands::{answer_bytes, call_value, IslandRunner};
 use orbital_core::ir::step::island::{IslandCall, IslandMemory, IslandSpec};
 use orbital_core::json_value::from_json_str;
 use std::borrow::Cow;
@@ -36,6 +37,9 @@ struct HostRunner {
     learn: js_sys::Function,
 }
 
+// SAFETY: a wasm kernel runs on one thread; the runner never leaves it.
+unsafe impl Send for HostRunner {}
+
 impl IslandRunner for HostRunner {
     fn run(&self, key: &str, input: &[u8], steps_left: u64, meter: Option<&Arc<StepMeter>>) -> Option<(Vec<u8>, u64)> {
         let _running = Running::enter(meter);
@@ -67,14 +71,21 @@ impl IslandRunner for HostRunner {
     }
 }
 
-/// Adds the islands of `specs_json` (the program's `islands` asset) to this kernel instance. `run(key, input)` runs
-/// the island of `key` with `input` written from address 0 and `steps_left` (a number) in its `steps_left` global;
-/// `learn(specsJson)` is told the specs added later; answers `{ memory: Uint8Array, used: number }` (memory up to its `heap` export, steps used), or `undefined` when it trapped.
-#[wasm_bindgen(js_name = installIslands)]
-pub fn install_islands(specs_json: &str, run: js_sys::Function, learn: js_sys::Function) -> Result<(), JsError> {
-    let specs: Vec<IslandSpec> =
-        serde_json::from_str(specs_json).map_err(|e| JsError::new(&format!("islands: {e}")))?;
-    install(&specs, Box::new(HostRunner { run, learn })).map_err(|e| JsError::new(&e))
+#[wasm_bindgen]
+impl Kernel {
+    /// Adds the islands of `specs_json` (the program's `islands` asset) to this kernel. `run(key, input)` runs
+    /// the island of `key` with `input` written from address 0 and `steps_left` (a number) in its `steps_left` global;
+    /// `learn(specsJson)` is told the specs added later; answers `{ memory: Uint8Array, used: number }` (memory up to its `heap` export, steps used), or `undefined` when it trapped.
+    #[wasm_bindgen(js_name = installIslands)]
+    pub fn install_islands(&self, specs_json: &str, run: js_sys::Function, learn: js_sys::Function) -> Result<(), JsError> {
+        let specs: Vec<IslandSpec> =
+            serde_json::from_str(specs_json).map_err(|e| JsError::new(&format!("islands: {e}")))?;
+        self.api
+            .embedded()
+            .kernel()
+            .install_islands(&specs, Box::new(HostRunner { run, learn }))
+            .map_err(|e| JsError::new(&e))
+    }
 }
 
 /// The power an island imports as `kernel.pow`: `math/pow`'s, so an island answers what evaluation answers.
