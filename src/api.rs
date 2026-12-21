@@ -471,6 +471,17 @@ impl KernelApi {
         self.record((|| self.json(&self.embedded().trait_config(trait_name)?))())
     }
 
+    pub fn registered_schema(&self, name: &str) -> Result<String, String> {
+        self.record((|| {
+            let schema = self
+                .embedded()
+                .kernel()
+                .registered_schema(name)
+                .ok_or_else(|| format!("registered schema: '{name}' is not a registered program"))?;
+            self.json(&*schema)
+        })())
+    }
+
     pub fn dispatch_mode(&self, trait_name: &str) -> Result<String, String> {
         self.record((|| self.json(&self.embedded().dispatch_mode(trait_name)?))())
     }

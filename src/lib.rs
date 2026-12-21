@@ -427,6 +427,12 @@ impl Kernel {
         self.api.trait_config(trait_name).map_err(js)
     }
 
+    /// The linked schema the kernel registered under `name`, as JSON text.
+    #[wasm_bindgen(js_name = registeredSchema)]
+    pub fn registered_schema(&self, name: &str) -> Result<String, JsError> {
+        self.api.registered_schema(name).map_err(js)
+    }
+
     /// The kernel's dispatch mode for a registered trait, as JSON text.
     #[wasm_bindgen(js_name = dispatchMode)]
     pub fn dispatch_mode(&self, trait_name: &str) -> Result<String, JsError> {
