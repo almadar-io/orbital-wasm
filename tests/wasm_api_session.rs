@@ -800,6 +800,7 @@ fn fired_names(kernel: &KernelApi, now_ms: u64) -> Vec<String> {
 #[test]
 fn a_visible_tick_is_skipped_once_the_host_reports_its_trait_off_screen() {
     let kernel = KernelApi::new(&visible_schema(), "c1").unwrap();
+    kernel.remount(r#"["V","P"]"#).unwrap();
     kernel.set_trait_on_screen("V", false);
     kernel.set_trait_on_screen("P", false);
     assert_eq!(
@@ -818,6 +819,7 @@ fn a_visible_tick_is_skipped_once_the_host_reports_its_trait_off_screen() {
 #[test]
 fn control_a_visible_tick_the_host_never_reported_fires() {
     let kernel = KernelApi::new(&visible_schema(), "c1").unwrap();
+    kernel.remount(r#"["V","P"]"#).unwrap();
     assert_eq!(fired_names(&kernel, 0), ["P", "V"]);
 }
 
