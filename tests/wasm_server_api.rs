@@ -167,8 +167,20 @@ fn the_mount_ledger_is_driven_by_json_and_a_bad_list_is_refused() {
 fn the_tick_relay_opens_a_window_once_and_its_wake_hands_the_newest() {
     let api = ServerApi::new(&schema().to_string()).unwrap();
     let stamped = |x: u32| json!({ "event": "MOVED", "payload": x, "clientId": "tab-1", "tick": "beat", "targetTrait": "Watcher", "sourceTrait": "Draft" }).to_string();
-    assert!(api.relay_tick("Main", &stamped(1), 0).unwrap());
-    assert!(api.relay_tick("Main", &stamped(2), 10).unwrap());
+    let mount = json!({ "event": "INIT", "clientId": "tab-1", "mount": [{ "trait": "Watcher", "event": "INIT" }] }).to_string();
+    let finish = |request: &str| {
+        let mut step = progress(&api.start("Main", request).unwrap());
+        while step["status"] == "await" {
+            let replies: Vec<Value> =
+                step["requests"].as_array().unwrap().iter().map(|p| answer(p, &|_| json!({"ok":null}), &|_| json!({"ok":null}))).collect();
+            step = progress(&api.resume(step["flight"].as_u64().unwrap(), &Value::Array(replies).to_string()).unwrap());
+        }
+        assert_eq!(step["status"], "done", "{step:#}");
+    };
+    finish(&mount);
+    finish(&stamped(1));
+    assert!(api.next_wake_in_ms(0).is_some_and(|ms| ms <= 50));
+    finish(&stamped(2));
     assert!(api.next_wake_in_ms(10).is_some_and(|ms| ms <= 40));
     let woke: Value = serde_json::from_str(&api.wake(50).unwrap()).unwrap();
     let items = woke["relayed"].as_array().unwrap();
@@ -176,7 +188,6 @@ fn the_tick_relay_opens_a_window_once_and_its_wake_hands_the_newest() {
     assert_eq!(items[0]["payload"].as_f64(), Some(2.0));
     assert_eq!(items[0]["originClientId"], json!("tab-1"));
     assert!(woke["ticks"].is_object());
-    assert!(api.relay_tick("Main", "not json", 60).is_err());
 }
 
 #[test]
@@ -558,14 +569,18 @@ fn handoff_program() -> Value {
     })
 }
 
-fn emitted_by(api: &ServerApi, view: bool) -> Vec<String> {
-    let step = progress(&api.start("Main", &json!({ "event": "GO", "targetTrait": "Source" }).to_string()).unwrap());
+/// `GO` to `trait_name` from the program's own door, asking the answer's browser view when `wire`.
+fn go(api: &ServerApi, trait_name: &str, wire: bool) -> Value {
+    let request = json!({ "event": "GO", "targetTrait": trait_name }).to_string();
+    let caller = json!({ "input": false, "wire": wire, "client": false }).to_string();
+    let step = progress(&api.start_as("Main", &request, &caller).unwrap());
     assert_eq!(step["status"], "done", "{step:#}");
-    let response = if view {
-        progress(&api.client_view(&step["response"].to_string(), None).unwrap())
-    } else {
-        step["response"].clone()
-    };
+    step["response"].clone()
+}
+
+fn emitted_by(api: &ServerApi, view: bool) -> Vec<String> {
+    let answered = go(api, "Source", view);
+    let response = if view { answered["clientView"].clone() } else { answered };
     response["emittedEvents"].as_array().unwrap().iter().map(|e| e["event"].as_str().unwrap().to_string()).collect()
 }
 
@@ -581,20 +596,25 @@ fn g_orbital_shell_typescript_143_client_view_drops_an_emit_only_server_traits_l
 fn control_the_full_response_keeps_the_server_only_emit_and_a_bad_response_is_refused() {
     let api = ServerApi::new(&handoff_program().to_string()).unwrap();
     assert!(emitted_by(&api, false).contains(&"HANDOFF".to_string()));
-    let err = api.client_view("{not json", None).unwrap_err();
+    let err = api.browser_completion_payload("Source", "{not json").unwrap_err();
     assert_eq!(api.last_error(), err);
 }
 
-/// The ids of the fetched `Job` rows `clientView` leaves for `page-1`, whose rule reads open rows only.
+/// The ids of the emitted `Job` rows a wire answer's view keeps, under a rule that reads open rows only.
 fn viewed_row_ids(rows: Value) -> Vec<String> {
     let mut program = handoff_program();
     program["orbitals"][0]["entity"]["read_policy"] = json!(["=", "@entity.open", true]);
+    program["orbitals"][0]["entity"]["fields"] = json!([{ "name": "id", "type": "string" }, { "name": "open", "type": "boolean" }]);
+    program["orbitals"][0]["traits"].as_array_mut().unwrap().push(json!({
+        "name": "Lister", "linkedEntity": "Job",
+        "emits": [{ "event": "LOADED", "scope": "external", "payloadSchema": [{ "name": "data", "type": "[object]", "entity": "Job" }] }],
+        "stateMachine": { "states": [{ "name": "idle", "isInitial": true }], "transitions": [
+            { "from": "idle", "to": "idle", "event": "GO", "effects": [["emit", "LOADED", { "data": rows }]] }] }
+    }));
     let api = ServerApi::new(&program.to_string()).unwrap();
-    let step = progress(&api.start("Main", &json!({ "event": "GO", "targetTrait": "Source" }).to_string()).unwrap());
-    let mut response = step["response"].clone();
-    response["effectResults"] = json!([{ "effect": "fetch", "entityType": "Job", "success": true, "data": rows }]);
-    let view = progress(&api.client_view(&response.to_string(), Some("page-1")).unwrap());
-    view["effectResults"][0]["data"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap().to_string()).collect()
+    let response = go(&api, "Lister", true);
+    let loaded = response["clientView"]["emittedEvents"].as_array().unwrap().iter().find(|e| e["event"] == "LOADED").expect("the external emit stays").clone();
+    loaded["payload"]["data"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap().to_string()).collect()
 }
 
 #[test]

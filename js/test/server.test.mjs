@@ -102,18 +102,11 @@ test('a tick fires only while a client holds its trait, and the ledger is driven
   assert.throws(() => server.mountClient('tab-1', 'Board', 'not json'), /traits_json/);
 });
 
-test('fired ticks are grouped by their declaring orbital (EXEC-TICK-6), and the coalesced relay keeps the newest per key', async () => {
+test('fired ticks are grouped by their declaring orbital (EXEC-TICK-6)', async () => {
   const server = new Server(tickSchema);
   server.mountClient('tab-1', 'Board', '["Scoped"]');
   assert.deepEqual(JSON.parse(server.wake(0)).ticks, {});
   assert.deepEqual(JSON.parse(server.wake(10)).ticks, { Board: [{ trait: 'Scoped', tick: 'beat' }] });
-  const stamped = (x) => JSON.stringify({ event: 'MOVED', payload: { x }, clientId: 'tab-1', tick: 'beat', sourceTrait: 'Scoped' });
-  assert.equal(server.relayTick('Board', stamped(1), 100), true);
-  assert.equal(server.relayTick('Board', stamped(2), 110), true);
-  assert.deepEqual(JSON.parse(server.wake(149)).relayed, [], 'the window is still open');
-  const items = JSON.parse(server.wake(150)).relayed;
-  assert.equal(items.length, 1);
-  assert.deepEqual(items[0].payload, { x: 2 });
   assert.equal(server.declaresTicks(), true);
 });
 

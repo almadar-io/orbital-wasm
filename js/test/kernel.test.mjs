@@ -64,12 +64,6 @@ function run(script) {
         }
         return out;
       }
-      case 'framePause':
-        kernel.framePause();
-        return null;
-      case 'frameResume':
-        kernel.frameResume();
-        return null;
       case 'tickCount':
         return kernel.tickCount();
       case 'getState':

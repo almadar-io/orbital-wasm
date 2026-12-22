@@ -54,14 +54,6 @@ fn step(kernel: &KernelApi, step: &Value) -> Value {
             Ok(None) => Value::Null,
             other => reported(other.map(|o| o.unwrap())),
         },
-        "framePause" => {
-            kernel.embedded().frame_pause();
-            Value::Null
-        }
-        "frameResume" => {
-            kernel.embedded().frame_resume();
-            Value::Null
-        }
         "tickCount" => json!(kernel.tick_count()),
         "getState" => json!(kernel.get_state(s("trait"), entity)),
         "snapshot" => reported(kernel.snapshot()),

@@ -837,8 +837,8 @@ impl ServerApi {
     }
 
     /// One live message of a running `call-service`, stamped by the kernel as its calling trait, as `LiveBroadcastItem` JSON.
-    pub fn live_message_item(&self, trait_name: &str, event: &str, payload_json: &str, client_id: Option<&str>) -> Result<String, String> {
-        self.record(self.embedded.kernel().live_message_item_json(trait_name, event, payload_json, client_id))
+    pub fn live_message_item(&self, trait_name: &str, event: &str, payload_json: &str, client_id: Option<&str>, ran_as_ref: Option<&str>) -> Result<String, String> {
+        self.record(self.embedded.kernel().live_message_item_json(trait_name, event, payload_json, client_id, ran_as_ref))
     }
 
     /// [`Self::live_items`] for a deferred completion (`ran_json`: `{ orbital?, traitName, event, payload?, entityId }`).
@@ -935,6 +935,12 @@ impl ServerApi {
     /// Run `wake` once the resolve `flight`, which awaited no host request, has the reply it is parked on; `false` when none waits as `flight`.
     pub fn when_resolve_ready(&self, flight: u64, wake: Box<dyn FnOnce() + Send>) -> bool {
         self.embedded.when_resolve_ready(flight, wake)
+    }
+
+    /// Call `told` each time [`Self::next`] has something to run or take (`EmbeddedServer::on_ready`). It may run on a
+    /// worker thread or inside a host call: it only wakes the host.
+    pub fn on_ready(&self, told: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        self.embedded.on_ready(told)
     }
 
     /// Answer the requests a resolve flight is waiting on (`IoReplyWire[]` as JSON); a `ResolveProgressWire` as JSON.
@@ -1037,12 +1043,6 @@ impl ServerApi {
         self.embedded.kernel().browser_runs(trait_name)
     }
 
-    /// What the browser of `client_id` (none: the anonymous viewer) is told of `response_json` (an `EventResponse`): the
-    /// kernel's client view (EXEC-DIST-8), only the rows that viewer may read, as JSON.
-    pub fn client_view(&self, response_json: &str, client_id: Option<&str>) -> Result<String, String> {
-        self.record(self.embedded.client_view_json(response_json, client_id))
-    }
-
     /// The kernel's mounts for a client opening `route_path`, `MountSeed[]` as JSON.
     pub fn route_mounts(&self, route_path: &str) -> Result<String, String> {
         self.record(to_json(&self.embedded.route_mounts(route_path)))
@@ -1098,15 +1098,6 @@ impl ServerApi {
     /// `client` is gone: everything it had mounted is released.
     pub fn release_client(&self, client: &str) {
         self.embedded.release_client(client);
-    }
-
-    /// Queue the tick-stamped `request_json` (an `EventRequest`) of `orbital`, at monotonic `now_ms`, for the coalesced
-    /// peer relay; `false` when it carries no tick. Its window's items come out of [`Self::wake`].
-    pub fn relay_tick(&self, orbital: &str, request_json: &str, now_ms: u64) -> Result<bool, String> {
-        self.record(
-            parse::<orbital_core::EventRequest>(request_json, "request_json")
-                .map(|request| self.embedded.relay_tick(orbital, &request, now_ms)),
-        )
     }
 
     /// How long, in ms, a session whose live stream never opened may stay quiet before it is freed (EXEC-DIST-9);

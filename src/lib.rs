@@ -654,6 +654,16 @@ struct BrowserWake(js_sys::Function);
 
 // SAFETY: a wasm kernel runs on one thread; the wake never leaves it.
 unsafe impl Send for BrowserWake {}
+// SAFETY: as above.
+unsafe impl Sync for BrowserWake {}
+
+impl BrowserWake {
+    fn call(&self) {
+        if let Err(e) = self.0.call0(&JsValue::NULL) {
+            console_error(&format!("onReady threw: {e:?}"));
+        }
+    }
+}
 
 fn flight_id(flight: f64) -> Result<u64, JsError> {
     if flight.is_finite()
@@ -778,6 +788,14 @@ impl Server {
         self.api.next().map_err(refusal_js)
     }
 
+    /// `told()` each time `next` has something to take. wasm32 has no worker thread, so it runs inside the host call
+    /// that made the answer ready: the host defers its `next`.
+    #[wasm_bindgen(js_name = onReady)]
+    pub fn on_ready(&self, told: js_sys::Function) {
+        let wake = BrowserWake(told);
+        self.api.on_ready(std::sync::Arc::new(move || wake.call()));
+    }
+
     #[wasm_bindgen(js_name = holdsProcess)]
     pub fn holds_process(&self, flight: f64) -> Result<bool, JsError> {
         Ok(self.api.holds_process(flight_id(flight)?))
@@ -816,8 +834,8 @@ impl Server {
     }
 
     #[wasm_bindgen(js_name = liveMessageItem)]
-    pub fn live_message_item(&self, trait_name: &str, event: &str, payload_json: &str, client_id: Option<String>) -> Result<String, JsError> {
-        self.api.live_message_item(trait_name, event, payload_json, client_id.as_deref()).map_err(js)
+    pub fn live_message_item(&self, trait_name: &str, event: &str, payload_json: &str, client_id: Option<String>, ran_as_ref: Option<String>) -> Result<String, JsError> {
+        self.api.live_message_item(trait_name, event, payload_json, client_id.as_deref(), ran_as_ref.as_deref()).map_err(js)
     }
 
     #[wasm_bindgen(js_name = liveItemsCompletion)]
@@ -943,11 +961,6 @@ impl Server {
         self.api.browser_completion_payload(trait_name, payload_json).map_err(js)
     }
 
-    #[wasm_bindgen(js_name = clientView)]
-    pub fn client_view(&self, response_json: &str, client_id: Option<String>) -> Result<String, JsError> {
-        self.api.client_view(response_json, client_id.as_deref()).map_err(js)
-    }
-
     #[wasm_bindgen(js_name = routeMounts)]
     pub fn route_mounts(&self, route_path: &str) -> Result<String, JsError> {
         self.api.route_mounts(route_path).map_err(js)
@@ -1022,11 +1035,6 @@ impl Server {
     #[wasm_bindgen(js_name = releaseClient)]
     pub fn release_client(&self, client: &str) {
         self.api.release_client(client);
-    }
-
-    #[wasm_bindgen(js_name = relayTick)]
-    pub fn relay_tick(&self, orbital: &str, request_json: &str, now_ms: f64) -> Result<bool, JsError> {
-        self.api.relay_tick(orbital, request_json, now_ms.max(0.0) as u64).map_err(js)
     }
 
     #[wasm_bindgen(js_name = setUnconnectedSessionExpiry)]
