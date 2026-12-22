@@ -778,8 +778,8 @@ impl Server {
 
     /// [`Self::start`] as a caller the request does not describe: `input` admits only a declared external input of its trait, `wire` is a browser's request, `client` is the door's stated `client` option, absent when it states none (G-CROSS-959).
     #[wasm_bindgen(js_name = startAs)]
-    pub fn start_as(&self, orbital: &str, request_json: &str, input: bool, wire: bool, client: Option<bool>) -> Result<String, JsValue> {
-        self.api.start_as(orbital, request_json, input, wire, client).map_err(refusal_js)
+    pub fn start_as(&self, orbital: &str, request_json: &str, caller_json: &str) -> Result<String, JsValue> {
+        self.api.start_as(orbital, request_json, caller_json).map_err(refusal_js)
     }
 
     pub fn resume(&self, flight: f64, replies_json: &str) -> Result<String, JsValue> {
