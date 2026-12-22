@@ -899,8 +899,9 @@ impl ServerApi {
     }
 
     /// [`Self::start`] for a caller the request does not describe: `input` admits only a declared external input, `wire` is a browser's request, `client` is the door's stated `client` option, absent when it states none (G-CROSS-959).
-    pub fn start_as(&self, orbital: &str, request_json: &str, input: bool, wire: bool, client: Option<bool>) -> Result<String, ServerRefusal> {
-        self.record(self.embedded.start_json_as(orbital, request_json, RequestCaller { wire, input, client }))
+    pub fn start_as(&self, orbital: &str, request_json: &str, caller_json: &str) -> Result<String, ServerRefusal> {
+        let caller: RequestCaller = orbital_core::json_value::from_json_str(caller_json).map_err(|e| ServerRefusal::from(format!("caller: {e}")))?;
+        self.record(self.embedded.start_json_as(orbital, request_json, caller))
     }
 
     /// Answer the requests a flight is waiting on (`IoReplyWire[]` as JSON); a `ServerProgressWire` as JSON.
