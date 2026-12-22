@@ -52,23 +52,34 @@ impl IslandRunner for HostRunner {
                 // A JS number is exact only to 2^53 - 1; past it `BigInt` would wrap the i64 global negative.
                 &JsValue::from_f64(steps_left.min((1 << 53) - 1) as f64),
             )
+            .map_err(|e| tracing::error!("island {key}: the host's run threw: {e:?}"))
             .ok()?;
         if answer.is_undefined() {
             return None;
         }
-        let memory = js_sys::Reflect::get(&answer, &JsValue::from_str("memory"))
-            .ok()?
-            .dyn_into::<js_sys::Uint8Array>()
-            .ok()?;
-        let used = js_sys::Reflect::get(&answer, &JsValue::from_str("used")).ok()?.as_f64()?;
+        let Some((memory, used)) = island_answer(&answer) else {
+            tracing::error!("island {key}: the host's answer is not {{ memory: Uint8Array, used: number }}");
+            return None;
+        };
         Some((memory.to_vec(), used as u64))
     }
 
     fn learn(&self, specs: &[IslandSpec]) {
-        if let Ok(json) = serde_json::to_string(specs) {
-            let _ = self.learn.call1(&JsValue::NULL, &JsValue::from_str(&json));
+        match serde_json::to_string(specs) {
+            Ok(json) => {
+                if let Err(e) = self.learn.call1(&JsValue::NULL, &JsValue::from_str(&json)) {
+                    tracing::error!("islands: the host's learn threw: {e:?}");
+                }
+            }
+            Err(e) => tracing::error!("islands: encode added specs: {e}"),
         }
     }
+}
+
+fn island_answer(answer: &JsValue) -> Option<(js_sys::Uint8Array, f64)> {
+    let memory = js_sys::Reflect::get(answer, &JsValue::from_str("memory")).ok()?.dyn_into::<js_sys::Uint8Array>().ok()?;
+    let used = js_sys::Reflect::get(answer, &JsValue::from_str("used")).ok()?.as_f64()?;
+    Some((memory, used))
 }
 
 #[wasm_bindgen]
@@ -126,11 +137,19 @@ pub fn island_call_register(call_json: &str) -> Result<u32, JsError> {
 /// `origin`, or `undefined` for a trap.
 #[wasm_bindgen(js_name = islandCall)]
 pub fn island_call(handle: u32, memory: &js_sys::Uint8Array, args_ptr: u32, alloc: &js_sys::Function) -> Result<JsValue, JsError> {
-    let Some(call) = CALLS.with(|calls| calls.borrow().get(handle as usize).cloned()) else { return Ok(JsValue::UNDEFINED) };
+    let Some(call) = CALLS.with(|calls| calls.borrow().get(handle as usize).cloned()) else {
+        return Err(JsError::new(&format!("island call: no call is registered as {handle}")));
+    };
     let meter = RUNNING.with(|running| running.borrow().clone());
     let Some(value) = call_value(&JsMemory(memory), &call, args_ptr, meter.as_ref()) else { return Ok(JsValue::UNDEFINED) };
+    let value = value.map_err(|e| JsError::new(&format!("island call: {e}")))?;
     let answer = answer_bytes(&value, &call, &mut |size| {
-        alloc.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(size))).ok()?.as_f64().map(|at| at as u32)
+        alloc
+            .call1(&JsValue::NULL, &JsValue::from_f64(f64::from(size)))
+            .map_err(|e| tracing::error!("island call: alloc threw: {e:?}"))
+            .ok()?
+            .as_f64()
+            .map(|at| at as u32)
     });
     let Some((origin, bytes)) = answer else { return Ok(JsValue::UNDEFINED) };
     let out = js_sys::Object::new();

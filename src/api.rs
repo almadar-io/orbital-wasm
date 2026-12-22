@@ -291,9 +291,7 @@ impl KernelApi {
     }
 
     fn set_last_error(&self, message: String) {
-        if let Ok(mut slot) = self.last_error.lock() {
-            *slot = message;
-        }
+        keep_error(&self.last_error, message);
     }
 
     pub fn dispatch(
@@ -689,10 +687,7 @@ impl KernelApi {
     }
 
     pub fn last_error(&self) -> String {
-        self.last_error
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default()
+        kept_error(&self.last_error)
     }
 
     /// Load a lazy page's resolved program into this kernel (EXEC-LOAD-2).
@@ -780,9 +775,7 @@ impl ServerApi {
 
     fn record<T, E: std::fmt::Display>(&self, result: Result<T, E>) -> Result<T, E> {
         if let Err(e) = &result {
-            if let Ok(mut slot) = self.last_error.lock() {
-                *slot = e.to_string();
-            }
+            keep_error(&self.last_error, e.to_string());
         }
         result
     }
@@ -1210,11 +1203,17 @@ impl ServerApi {
     }
 
     pub fn last_error(&self) -> String {
-        self.last_error
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default()
+        kept_error(&self.last_error)
     }
+}
+
+/// The last error stays readable after a panic elsewhere poisoned its lock: empty would read as "no error".
+fn keep_error(slot: &Mutex<String>, message: String) {
+    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = message;
+}
+
+fn kept_error(slot: &Mutex<String>) -> String {
+    slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
 }
 
 /// Install the language data (pattern vocabulary, theme presets, operator table) a host without
@@ -1295,12 +1294,8 @@ pub fn skin_triangle_affine(src_json: &str, dst_json: &str) -> Result<String, St
 
 pub fn skin_vertex_bounds(points_json: &str) -> Result<String, String> {
     let points = parse::<Vec<[f64; 2]>>(points_json, "points_json")?;
-    let bounds =
-        orbital_canvas::skinning_2d::vertex_bounds(&points).map(|[min_x, min_y, max_x, max_y]| {
-            serde_json::json!({
-                "minX": min_x, "minY": min_y, "maxX": max_x, "maxY": max_y
-            })
-        });
+    let bounds = orbital_canvas::skinning_2d::vertex_bounds(&points)
+        .map(orbital_canvas::skinning_2d::VertexBounds::from);
     to_json(&bounds)
 }
 
@@ -1492,5 +1487,31 @@ pub fn localize_orb(value_json: &str, lang: &str) -> Result<String, String> {
 /// as JSON, with a trace per effect, the events raised, the writes made and the row after them.
 pub fn trace_effects(context_json: &str, effects_json: &str) -> Result<String, String> {
     orbital_core::embed::eval_wire::trace_effects_json(context_json, effects_json)
+}
+
+#[cfg(test)]
+mod last_error_tests {
+    use super::{keep_error, kept_error};
+    use std::sync::Mutex;
+
+    #[test]
+    fn a_poisoned_slot_still_reads_and_keeps_the_error() {
+        let slot = Mutex::new("boot refused".to_string());
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = slot.lock().unwrap();
+            panic!("poison");
+        }));
+        assert_eq!(kept_error(&slot), "boot refused");
+        keep_error(&slot, "next".to_string());
+        assert_eq!(kept_error(&slot), "next");
+    }
+
+    #[test]
+    fn a_healthy_slot_reads_what_was_kept() {
+        let slot = Mutex::new(String::new());
+        assert_eq!(kept_error(&slot), "");
+        keep_error(&slot, "refused".to_string());
+        assert_eq!(kept_error(&slot), "refused");
+    }
 }
 

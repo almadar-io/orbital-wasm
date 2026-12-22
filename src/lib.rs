@@ -916,7 +916,9 @@ impl Server {
         Ok(self.api.when_resolve_ready(
             flight_id(flight)?,
             Box::new(move || {
-                let _ = wake.0.call0(&JsValue::NULL);
+                if let Err(e) = wake.0.call0(&JsValue::NULL) {
+                    tracing::error!("resolveReady {flight}: onReady threw: {e:?}");
+                }
             }),
         ))
     }
