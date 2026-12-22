@@ -254,7 +254,7 @@ impl VaultApi {
         match self.store.refresh_begin(name, principal) {
             Ok(RefreshStart::Resolved(value)) => Self::settled(Ok(json!({ "resolved": value }))),
             Ok(RefreshStart::Exchange(pending)) => {
-                Self::settled(Ok(json!({ "exchange": self.exchange_json(pending)? })))
+                Self::settled(Ok(json!({ "exchange": self.exchange_json(*pending)? })))
             }
             Err(failure) => Self::settled::<Value>(Err(failure)),
         }

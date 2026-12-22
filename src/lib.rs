@@ -203,7 +203,8 @@ impl Kernel {
 
     /// Run what was posted, at the monotonic `nowMs`, until every job waits on an answer.
     pub fn run(&self, now_ms: f64) {
-        self.pumped(self.api.run(now_ms.max(0.0) as u64));
+        self.api.run(now_ms.max(0.0) as u64);
+        self.pumped(());
     }
 
     /// Everything the port asks of the host now: a JSON array of `ClientOut`.

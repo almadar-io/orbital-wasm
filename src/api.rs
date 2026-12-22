@@ -8,9 +8,11 @@ use orbital_core::embed::{
 };
 use orbital_core::runtime::kernel::request::RequestCaller;
 use orbital_core::runtime::kernel::EntryError;
-use orbital_core::runtime::TraitSnapshot;
 use orbital_core::{EventResponse, OrbitalSchema, Value};
 use orbital_core::program_ref::{HeldPrograms, ProgramDigest, ProgramRef, ProgramRefError};
+use orbital_canvas::canvas_wire::{
+    AffineAnswer, PointAnswer, SkinnedVertices, TriangleAffine, VertexBoundsAnswer, WorldMatrices,
+};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -372,12 +374,12 @@ impl KernelApi {
 
     /// What to post when the host refuses a leg with `SESSION_ENDED`: a `ReseedPlan` as JSON from a `SessionHeld`.
     pub fn plan_reseed(&self, session_held_json: &str) -> Result<String, String> {
-        self.record(self.topology().and_then(|topology| orbital_core::client::bridge::plans::reseed(&self.embedded(), session_held_json, topology).and_then(|plan| self.json(&plan))))
+        self.record(self.topology().and_then(|topology| orbital_core::client::bridge::plans::reseed(self.embedded(), session_held_json, topology).and_then(|plan| self.json(&plan))))
     }
 
     /// The `$FRAMES` request for a host that numbered `session`'s frames past version `since`.
     pub fn resync_leg(&self, session: &str, since: u64) -> Result<String, String> {
-        self.record(self.json(&orbital_core::client::bridge::plans::resync(&self.embedded(), session, since)))
+        self.record(self.json(&orbital_core::client::bridge::plans::resync(self.embedded(), session, since)))
     }
 
     /// Dispatch a mount batch (`MountSeed[]` as JSON); a `MountWire` as JSON.
@@ -1251,7 +1253,7 @@ pub fn skin_world_matrices(bones_json: &str, pose_json: &str) -> Result<String, 
     let pose = parse::<orbital_canvas::skinning_2d::Pose>(pose_json, "pose_json")?;
     let worlds = orbital_canvas::skinning_2d::compute_world_matrices(&bones, &pose)
         .map_err(|e| e.to_string())?;
-    to_json(&worlds)
+    to_json(&WorldMatrices(worlds))
 }
 
 pub fn skin_vertices(
@@ -1265,38 +1267,38 @@ pub fn skin_vertices(
         parse::<Vec<orbital_canvas::skinning_2d::Affine2D>>(current_json, "current_json")?;
     let points = orbital_canvas::skinning_2d::skin_vertices(&mesh, &bind, &current)
         .map_err(|e| e.to_string())?;
-    to_json(&points)
+    to_json(&SkinnedVertices(points))
 }
 
 pub fn skin_compose_affine(a_json: &str, b_json: &str) -> Result<String, String> {
     let a = parse::<orbital_canvas::skinning_2d::Affine2D>(a_json, "a_json")?;
     let b = parse::<orbital_canvas::skinning_2d::Affine2D>(b_json, "b_json")?;
-    to_json(&orbital_canvas::skinning_2d::compose_affine(a, b))
+    to_json(&AffineAnswer(orbital_canvas::skinning_2d::compose_affine(a, b)))
 }
 
 pub fn skin_invert_affine(matrix_json: &str, bone: u32) -> Result<String, String> {
     let matrix = parse::<orbital_canvas::skinning_2d::Affine2D>(matrix_json, "matrix_json")?;
     let inverse = orbital_canvas::skinning_2d::invert_affine(matrix, bone as usize)
         .map_err(|e| e.to_string())?;
-    to_json(&inverse)
+    to_json(&AffineAnswer(inverse))
 }
 
 pub fn skin_apply_affine(matrix_json: &str, x: f64, y: f64) -> Result<String, String> {
     let matrix = parse::<orbital_canvas::skinning_2d::Affine2D>(matrix_json, "matrix_json")?;
-    to_json(&orbital_canvas::skinning_2d::apply_affine(matrix, x, y))
+    to_json(&PointAnswer(orbital_canvas::skinning_2d::apply_affine(matrix, x, y)))
 }
 
 pub fn skin_triangle_affine(src_json: &str, dst_json: &str) -> Result<String, String> {
     let src = parse::<[[f64; 2]; 3]>(src_json, "src_json")?;
     let dst = parse::<[[f64; 2]; 3]>(dst_json, "dst_json")?;
-    to_json(&orbital_canvas::skinning_2d::triangle_affine(src, dst))
+    to_json(&TriangleAffine(orbital_canvas::skinning_2d::triangle_affine(src, dst)))
 }
 
 pub fn skin_vertex_bounds(points_json: &str) -> Result<String, String> {
     let points = parse::<Vec<[f64; 2]>>(points_json, "points_json")?;
     let bounds = orbital_canvas::skinning_2d::vertex_bounds(&points)
         .map(orbital_canvas::skinning_2d::VertexBounds::from);
-    to_json(&bounds)
+    to_json(&VertexBoundsAnswer(bounds))
 }
 
 #[derive(serde::Deserialize)]

@@ -65,7 +65,7 @@ impl IslandRunner for HostRunner {
     }
 
     fn learn(&self, specs: &[IslandSpec]) {
-        match serde_json::to_string(specs) {
+        match orbital_core::js_readable::to_js_readable_json(specs) {
             Ok(json) => {
                 if let Err(e) = self.learn.call1(&JsValue::NULL, &JsValue::from_str(&json)) {
                     tracing::error!("islands: the host's learn threw: {e:?}");
