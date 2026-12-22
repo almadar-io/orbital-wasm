@@ -134,7 +134,7 @@ pub fn island_call_register(call_json: &str) -> Result<u32, JsError> {
 /// The host side of an island's `kernel.call`, as the native runner answers it (`call_value`, `answer_bytes`): the call
 /// registered as `handle`, `memory` a view of the island's memory read only where the arguments are (`args_ptr`), and
 /// `alloc(size)` the island's own `alloc` export. Answers `{ origin: number, bytes: Uint8Array }` to write at
-/// `origin`, or `undefined` for a trap.
+/// `origin`, or `undefined` for a trap; an operator that failed throws its error.
 #[wasm_bindgen(js_name = islandCall)]
 pub fn island_call(handle: u32, memory: &js_sys::Uint8Array, args_ptr: u32, alloc: &js_sys::Function) -> Result<JsValue, JsError> {
     let Some(call) = CALLS.with(|calls| calls.borrow().get(handle as usize).cloned()) else {

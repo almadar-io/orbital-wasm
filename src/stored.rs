@@ -37,9 +37,7 @@ impl StoredServer {
             json(&capabilities.write).map_err(ApiError::Marshal)?,
         );
         for orbital in &schema.orbitals {
-            let entities =
-                std::iter::once(&orbital.entity).chain(orbital.auxiliary_entities.iter().flatten());
-            for entity in entities {
+            for entity in orbital.entity_refs() {
                 let EntityRef::Inline(def) = entity else {
                     continue;
                 };

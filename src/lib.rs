@@ -1501,8 +1501,8 @@ impl MemoryStore {
         self.api.get_by_id(entity_type, id).map_err(js)
     }
     #[wasm_bindgen(js_name = list)]
-    pub fn list(&self, entity_type: &str) -> Result<String, JsError> {
-        self.api.list(entity_type).map_err(js)
+    pub fn list(&self, entity_type: &str, limit: Option<usize>) -> Result<String, JsError> {
+        self.api.list_limited(entity_type, limit).map_err(js)
     }
     #[wasm_bindgen(js_name = create)]
     pub fn create(&self, entity_type: &str, data_json: &str) -> Result<String, JsError> {
