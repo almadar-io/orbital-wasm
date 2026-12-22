@@ -1450,11 +1450,11 @@ pub fn kv_order_scan(entries_json: &str, prefix: &str, limit: Option<u32>) -> Re
         prefix,
         limit.map(|n| n as usize),
     );
-    let out: Vec<serde_json::Value> = ordered
+    let out: Vec<orbital_core::kv_wire::KvEntryWire> = ordered
         .into_iter()
-        .map(|(key, value)| serde_json::json!({ "key": key, "value": orbital_core::json_value::value_to_json(&value) }))
+        .map(|(key, value)| orbital_core::kv_wire::KvEntryWire { key, value: orbital_core::json_value::value_to_json(&value) })
         .collect();
-    Ok(serde_json::Value::Array(out).to_string())
+    to_json(&out)
 }
 
 fn language(code: &str) -> Result<&'static orbital_core::i18n::lang::Lang, String> {
