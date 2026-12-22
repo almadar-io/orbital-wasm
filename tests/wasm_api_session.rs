@@ -1339,15 +1339,15 @@ fn program_named(name: &str) -> String {
     program.to_string()
 }
 
-/// What a host sends to open `program`: its hash when the module holds it, else the program whole; a `program-not-held`
-/// refusal is answered by one more open with the whole program.
+/// What a host sends to open `program`: its hash when the module holds it, else the program whole; a hash the module
+/// let go of since is answered by one more open with the whole program.
 fn opened(program: &str, sent: &mut Vec<&'static str>) -> Result<KernelApi, String> {
     let digest = orbital_wasm::api::program_digest(program)?;
     if orbital_wasm::api::holds_program(&digest) {
         sent.push("held");
         match KernelApi::new_held(&digest, "c") {
-            Ok(kernel) => return Ok(kernel),
-            Err(e) if e.to_string().starts_with("program-not-held") => {}
+            Ok(Some(kernel)) => return Ok(kernel),
+            Ok(None) => {}
             Err(e) => return Err(e.to_string()),
         }
     }
@@ -1374,13 +1374,12 @@ fn a_closed_kernels_program_is_let_go_so_its_next_open_sends_it_whole() {
 }
 
 #[test]
-fn a_receiver_without_the_program_refuses_its_hash_and_the_whole_retry_boots() {
+fn g_cross_1285_a_receiver_without_the_program_answers_none_and_the_whole_retry_boots() {
     let program = program_named("never-opened");
     let digest = orbital_wasm::api::program_digest(&program).unwrap();
-    let refused = KernelApi::new_held(&digest, "c").err().unwrap().to_string();
-    assert!(refused.starts_with("program-not-held"), "{refused}");
+    assert!(KernelApi::new_held(&digest, "c").unwrap().is_none());
     let _running = KernelApi::new(&program, "c").unwrap();
-    assert!(KernelApi::new_held(&digest, "c").is_ok(), "the whole open held it");
+    assert!(KernelApi::new_held(&digest, "c").unwrap().is_some(), "the whole open held it");
     assert!(KernelApi::new_held("nothex", "c").is_err(), "control: text that is not a hash is refused");
 }
 

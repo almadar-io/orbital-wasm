@@ -640,6 +640,7 @@ fn kv_requests_are_checked_and_scans_ordered_by_the_kernel() {
     let ordered: Value = serde_json::from_str(&kv_order_scan(entries, "", Some(3)).unwrap()).unwrap();
     let keys: Vec<&str> = ordered.as_array().unwrap().iter().map(|e| e["key"].as_str().unwrap()).collect();
     assert_eq!(keys, vec!["a", "b", "\u{FFFF}"]);
+    assert_eq!(ordered[0], json!({ "key": "a", "value": 4 }));
 }
 
 #[test]

@@ -8,9 +8,11 @@ use orbital_core::embed::{
 };
 use orbital_core::runtime::kernel::request::RequestCaller;
 use orbital_core::runtime::kernel::EntryError;
-use orbital_core::runtime::TraitSnapshot;
 use orbital_core::{EventResponse, OrbitalSchema, Value};
-use orbital_core::program_ref::{HeldPrograms, ProgramDigest, ProgramRef};
+use orbital_core::program_ref::{HeldPrograms, ProgramDigest, ProgramRef, ProgramRefError};
+use orbital_canvas::canvas_wire::{
+    AffineAnswer, PointAnswer, SkinnedVertices, TriangleAffine, VertexBoundsAnswer, WorldMatrices,
+};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -174,12 +176,16 @@ impl KernelApi {
         Self::boot(schema, client_id)
     }
 
-    /// Boots a kernel from a program this module already holds, named by its hash (`program_digest`); a hash it does not
-    /// hold is refused `program-not-held`, and the host opens again with the whole program (G-ORBITAL-CORE-083).
-    pub fn new_held(digest: &str, client_id: &str) -> Result<Self, ApiError> {
+    /// Boots a kernel from a program this module already holds, named by its hash (`program_digest`); `None` for a hash
+    /// it does not hold, and the host opens again with the whole program (G-ORBITAL-CORE-083).
+    pub fn new_held(digest: &str, client_id: &str) -> Result<Option<Self>, ApiError> {
         let digest = ProgramDigest::from_hex(digest).ok_or_else(|| ApiError::Marshal(format!("program-digest: `{digest}` is not a program hash")))?;
-        let schema = ProgramRef::Held(digest).resolve(held_programs()).map_err(|e| ApiError::Marshal(e.to_string()))?;
-        Self::boot(schema, client_id)
+        let schema = match ProgramRef::Held(digest).resolve(held_programs()) {
+            Ok(schema) => schema,
+            Err(ProgramRefError::NotHeld(_)) => return Ok(None),
+            Err(error @ ProgramRefError::Unhashable(_)) => return Err(ApiError::Marshal(error.to_string())),
+        };
+        Self::boot(schema, client_id).map(Some)
     }
 
     fn boot(program: std::sync::Arc<OrbitalSchema>, client_id: &str) -> Result<Self, ApiError> {
@@ -287,9 +293,7 @@ impl KernelApi {
     }
 
     fn set_last_error(&self, message: String) {
-        if let Ok(mut slot) = self.last_error.lock() {
-            *slot = message;
-        }
+        keep_error(&self.last_error, message);
     }
 
     pub fn dispatch(
@@ -370,12 +374,12 @@ impl KernelApi {
 
     /// What to post when the host refuses a leg with `SESSION_ENDED`: a `ReseedPlan` as JSON from a `SessionHeld`.
     pub fn plan_reseed(&self, session_held_json: &str) -> Result<String, String> {
-        self.record(self.topology().and_then(|topology| orbital_core::client::bridge::plans::reseed(&self.embedded(), session_held_json, topology).and_then(|plan| self.json(&plan))))
+        self.record(self.topology().and_then(|topology| orbital_core::client::bridge::plans::reseed(self.embedded(), session_held_json, topology).and_then(|plan| self.json(&plan))))
     }
 
     /// The `$FRAMES` request for a host that numbered `session`'s frames past version `since`.
     pub fn resync_leg(&self, session: &str, since: u64) -> Result<String, String> {
-        self.record(self.json(&orbital_core::client::bridge::plans::resync(&self.embedded(), session, since)))
+        self.record(self.json(&orbital_core::client::bridge::plans::resync(self.embedded(), session, since)))
     }
 
     /// Dispatch a mount batch (`MountSeed[]` as JSON); a `MountWire` as JSON.
@@ -685,10 +689,7 @@ impl KernelApi {
     }
 
     pub fn last_error(&self) -> String {
-        self.last_error
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default()
+        kept_error(&self.last_error)
     }
 
     /// Load a lazy page's resolved program into this kernel (EXEC-LOAD-2).
@@ -776,9 +777,7 @@ impl ServerApi {
 
     fn record<T, E: std::fmt::Display>(&self, result: Result<T, E>) -> Result<T, E> {
         if let Err(e) = &result {
-            if let Ok(mut slot) = self.last_error.lock() {
-                *slot = e.to_string();
-            }
+            keep_error(&self.last_error, e.to_string());
         }
         result
     }
@@ -1206,11 +1205,17 @@ impl ServerApi {
     }
 
     pub fn last_error(&self) -> String {
-        self.last_error
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default()
+        kept_error(&self.last_error)
     }
+}
+
+/// The last error stays readable after a panic elsewhere poisoned its lock: empty would read as "no error".
+fn keep_error(slot: &Mutex<String>, message: String) {
+    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = message;
+}
+
+fn kept_error(slot: &Mutex<String>) -> String {
+    slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
 }
 
 /// Install the language data (pattern vocabulary, theme presets, operator table) a host without
@@ -1248,7 +1253,7 @@ pub fn skin_world_matrices(bones_json: &str, pose_json: &str) -> Result<String, 
     let pose = parse::<orbital_canvas::skinning_2d::Pose>(pose_json, "pose_json")?;
     let worlds = orbital_canvas::skinning_2d::compute_world_matrices(&bones, &pose)
         .map_err(|e| e.to_string())?;
-    to_json(&worlds)
+    to_json(&WorldMatrices(worlds))
 }
 
 pub fn skin_vertices(
@@ -1262,42 +1267,38 @@ pub fn skin_vertices(
         parse::<Vec<orbital_canvas::skinning_2d::Affine2D>>(current_json, "current_json")?;
     let points = orbital_canvas::skinning_2d::skin_vertices(&mesh, &bind, &current)
         .map_err(|e| e.to_string())?;
-    to_json(&points)
+    to_json(&SkinnedVertices(points))
 }
 
 pub fn skin_compose_affine(a_json: &str, b_json: &str) -> Result<String, String> {
     let a = parse::<orbital_canvas::skinning_2d::Affine2D>(a_json, "a_json")?;
     let b = parse::<orbital_canvas::skinning_2d::Affine2D>(b_json, "b_json")?;
-    to_json(&orbital_canvas::skinning_2d::compose_affine(a, b))
+    to_json(&AffineAnswer(orbital_canvas::skinning_2d::compose_affine(a, b)))
 }
 
 pub fn skin_invert_affine(matrix_json: &str, bone: u32) -> Result<String, String> {
     let matrix = parse::<orbital_canvas::skinning_2d::Affine2D>(matrix_json, "matrix_json")?;
     let inverse = orbital_canvas::skinning_2d::invert_affine(matrix, bone as usize)
         .map_err(|e| e.to_string())?;
-    to_json(&inverse)
+    to_json(&AffineAnswer(inverse))
 }
 
 pub fn skin_apply_affine(matrix_json: &str, x: f64, y: f64) -> Result<String, String> {
     let matrix = parse::<orbital_canvas::skinning_2d::Affine2D>(matrix_json, "matrix_json")?;
-    to_json(&orbital_canvas::skinning_2d::apply_affine(matrix, x, y))
+    to_json(&PointAnswer(orbital_canvas::skinning_2d::apply_affine(matrix, x, y)))
 }
 
 pub fn skin_triangle_affine(src_json: &str, dst_json: &str) -> Result<String, String> {
     let src = parse::<[[f64; 2]; 3]>(src_json, "src_json")?;
     let dst = parse::<[[f64; 2]; 3]>(dst_json, "dst_json")?;
-    to_json(&orbital_canvas::skinning_2d::triangle_affine(src, dst))
+    to_json(&TriangleAffine(orbital_canvas::skinning_2d::triangle_affine(src, dst)))
 }
 
 pub fn skin_vertex_bounds(points_json: &str) -> Result<String, String> {
     let points = parse::<Vec<[f64; 2]>>(points_json, "points_json")?;
-    let bounds =
-        orbital_canvas::skinning_2d::vertex_bounds(&points).map(|[min_x, min_y, max_x, max_y]| {
-            serde_json::json!({
-                "minX": min_x, "minY": min_y, "maxX": max_x, "maxY": max_y
-            })
-        });
-    to_json(&bounds)
+    let bounds = orbital_canvas::skinning_2d::vertex_bounds(&points)
+        .map(orbital_canvas::skinning_2d::VertexBounds::from);
+    to_json(&VertexBoundsAnswer(bounds))
 }
 
 #[derive(serde::Deserialize)]
@@ -1423,44 +1424,14 @@ pub fn locale_of_path(path: &str, locales_json: &str, viewer: Option<String>) ->
     Ok(orbital_core::messages::viewer_locale_of_path(&locales, path, viewer.as_deref()).map(str::to_string))
 }
 
-/// A `kv/` ask checked by the kernel's own rules (`orbital_core::kv_wire`): `{"ok":{store,mode,action}}` or
-/// `{"error":{kind,message}}`. The browser host only stores.
+/// A `kv/` ask checked by the kernel's own rules (`orbital_core::kv_wire`), answered as its `KvCheckWire`. The browser
+/// host only stores.
 pub fn kv_check_request(op: &str, args_json: &str) -> Result<String, String> {
-    use orbital_core::kv_wire::{check_request, BatchOp, KvAction};
+    use orbital_core::kv_wire::{check_request, KvCheckWire};
     use orbital_core::runtime::os::OsOp;
     let op = OsOp::from_name(op).ok_or_else(|| format!("kv_check_request: {op} is not an os/ operation"))?;
     let args: Vec<orbital_core::Value> = parse(args_json, "args_json")?;
-    let out = match check_request(op, &args) {
-        Err(e) => serde_json::json!({ "error": { "kind": e.kind.as_str(), "message": e.message } }),
-        Ok(request) => {
-            let action = match request.action {
-                KvAction::Get { key } => serde_json::json!({ "kind": "get", "key": key }),
-                KvAction::Put { key, value } => {
-                    serde_json::json!({ "kind": "put", "key": key, "value": orbital_core::json_value::value_to_json(&value) })
-                }
-                KvAction::Delete { key } => serde_json::json!({ "kind": "delete", "key": key }),
-                KvAction::Scan { prefix, limit } => serde_json::json!({ "kind": "scan", "prefix": prefix, "limit": limit }),
-                KvAction::Batch(ops) => {
-                    let ops: Vec<serde_json::Value> = ops
-                        .into_iter()
-                        .map(|item| match item {
-                            BatchOp::Put(key, value) => serde_json::json!({
-                                "kind": "put", "key": key, "value": orbital_core::json_value::value_to_json(&value)
-                            }),
-                            BatchOp::Delete(key) => serde_json::json!({ "kind": "delete", "key": key }),
-                        })
-                        .collect();
-                    serde_json::json!({ "kind": "batch", "ops": ops })
-                }
-            };
-            let mode = match request.mode {
-                orbital_core::runtime::os_grants::KvMode::Read => "read",
-                orbital_core::runtime::os_grants::KvMode::Write => "write",
-            };
-            serde_json::json!({ "ok": { "store": request.store, "mode": mode, "action": action } })
-        }
-    };
-    Ok(out.to_string())
+    to_json(&KvCheckWire::from(check_request(op, &args)))
 }
 
 /// The entries (`{key,value}[]` as JSON) a scan returns: those under `prefix`, in UTF-8 byte order, cut to `limit`.
@@ -1476,11 +1447,11 @@ pub fn kv_order_scan(entries_json: &str, prefix: &str, limit: Option<u32>) -> Re
         prefix,
         limit.map(|n| n as usize),
     );
-    let out: Vec<serde_json::Value> = ordered
+    let out: Vec<orbital_core::kv_wire::KvEntryWire> = ordered
         .into_iter()
-        .map(|(key, value)| serde_json::json!({ "key": key, "value": orbital_core::json_value::value_to_json(&value) }))
+        .map(|(key, value)| orbital_core::kv_wire::KvEntryWire { key, value: orbital_core::json_value::value_to_json(&value) })
         .collect();
-    Ok(serde_json::Value::Array(out).to_string())
+    to_json(&out)
 }
 
 fn language(code: &str) -> Result<&'static orbital_core::i18n::lang::Lang, String> {
@@ -1518,5 +1489,31 @@ pub fn localize_orb(value_json: &str, lang: &str) -> Result<String, String> {
 /// as JSON, with a trace per effect, the events raised, the writes made and the row after them.
 pub fn trace_effects(context_json: &str, effects_json: &str) -> Result<String, String> {
     orbital_core::embed::eval_wire::trace_effects_json(context_json, effects_json)
+}
+
+#[cfg(test)]
+mod last_error_tests {
+    use super::{keep_error, kept_error};
+    use std::sync::Mutex;
+
+    #[test]
+    fn a_poisoned_slot_still_reads_and_keeps_the_error() {
+        let slot = Mutex::new("boot refused".to_string());
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = slot.lock().unwrap();
+            panic!("poison");
+        }));
+        assert_eq!(kept_error(&slot), "boot refused");
+        keep_error(&slot, "next".to_string());
+        assert_eq!(kept_error(&slot), "next");
+    }
+
+    #[test]
+    fn a_healthy_slot_reads_what_was_kept() {
+        let slot = Mutex::new(String::new());
+        assert_eq!(kept_error(&slot), "");
+        keep_error(&slot, "refused".to_string());
+        assert_eq!(kept_error(&slot), "refused");
+    }
 }
 

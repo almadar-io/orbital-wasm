@@ -162,11 +162,12 @@ impl Kernel {
         Self::booted(KernelApi::new(resolved_schema_json, client_id))
     }
 
-    /// A kernel for a program this module already holds, named by its hash (`programDigest`). A hash it does not hold
-    /// throws `program-not-held`: open again with the whole program.
+    /// A kernel for a program this module already holds, named by its hash (`programDigest`). `undefined` for a hash it
+    /// does not hold: open again with the whole program.
     #[wasm_bindgen(js_name = fromHeld)]
-    pub fn from_held(digest: &str, client_id: &str) -> Result<Kernel, JsError> {
-        Self::booted(KernelApi::new_held(digest, client_id))
+    pub fn from_held(digest: &str, client_id: &str) -> Result<Option<Kernel>, JsError> {
+        let held = KernelApi::new_held(digest, client_id).map_err(js)?;
+        held.map(|api| Self::booted(Ok(api))).transpose()
     }
 
     /// The hash of a program document, to send in place of the program once `holdsProgram` answers true.
@@ -202,7 +203,8 @@ impl Kernel {
 
     /// Run what was posted, at the monotonic `nowMs`, until every job waits on an answer.
     pub fn run(&self, now_ms: f64) {
-        self.pumped(self.api.run(now_ms.max(0.0) as u64));
+        self.api.run(now_ms.max(0.0) as u64);
+        self.pumped(());
     }
 
     /// Everything the port asks of the host now: a JSON array of `ClientOut`.
@@ -915,7 +917,9 @@ impl Server {
         Ok(self.api.when_resolve_ready(
             flight_id(flight)?,
             Box::new(move || {
-                let _ = wake.0.call0(&JsValue::NULL);
+                if let Err(e) = wake.0.call0(&JsValue::NULL) {
+                    tracing::error!("resolveReady {flight}: onReady threw: {e:?}");
+                }
             }),
         ))
     }

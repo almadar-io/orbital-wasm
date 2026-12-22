@@ -134,8 +134,8 @@ impl SceneCanvas {
 
     /// The scene events input queued, as JSON `[{ "event", "payload" }]`.
     #[wasm_bindgen(js_name = takeEvents)]
-    pub fn take_events(&mut self) -> String {
-        self.inner.take_events().to_string()
+    pub fn take_events(&mut self) -> Result<String, JsError> {
+        serde_json::to_string(&orbital_canvas::canvas_wire::QueuedEvents(self.inner.take_events())).map_err(|e| JsError::new(&e.to_string()))
     }
 
     /// A number that moves exactly when [`Self::semantic_tree`] would answer differently: a shell parses the tree
@@ -147,12 +147,8 @@ impl SceneCanvas {
 
     /// Every asset whose fetch failed, as JSON `[{ "url", "reason" }]` sorted by url.
     #[wasm_bindgen(js_name = failedAssets)]
-    pub fn failed_assets(&self) -> String {
-        let failed: Vec<serde_json::Value> = orbital_canvas::asset::failed_assets()
-            .into_iter()
-            .map(|(url, reason)| serde_json::json!({ "url": url, "reason": reason }))
-            .collect();
-        serde_json::Value::Array(failed).to_string()
+    pub fn failed_assets(&self) -> Result<String, JsError> {
+        serde_json::to_string(&orbital_canvas::canvas_wire::FailedAssets(orbital_canvas::asset::failed_assets())).map_err(|e| JsError::new(&e.to_string()))
     }
 
     /// The semantic tree as JSON, rects in CSS pixels.

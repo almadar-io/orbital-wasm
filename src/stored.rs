@@ -189,16 +189,37 @@ impl<T> Slot<T> {
     }
 
     pub fn take(&self) {
-        if let Ok(mut held) = self.0.lock() {
-            held.take();
-        }
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     }
 
     pub fn get(&self) -> Result<Arc<T>, String> {
         self.0
             .lock()
-            .ok()
-            .and_then(|held| held.clone())
+            .map_err(|_| "the server handle is poisoned".to_string())?
+            .clone()
             .ok_or_else(|| "the server was freed".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Slot;
+
+    #[test]
+    fn a_poisoned_handle_is_not_reported_as_freed() {
+        let slot = Slot::new(1u8);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = slot.0.lock().unwrap();
+            panic!("poison");
+        }));
+        assert_eq!(slot.get().unwrap_err(), "the server handle is poisoned");
+    }
+
+    #[test]
+    fn a_freed_handle_is_reported_as_freed() {
+        let slot = Slot::new(1u8);
+        assert_eq!(*slot.get().unwrap(), 1);
+        slot.take();
+        assert_eq!(slot.get().unwrap_err(), "the server was freed");
     }
 }

@@ -1,7 +1,6 @@
 //! A browser 3D canvas over orbital-canvas: the page hands its `<canvas>` and each 3D render node; orbital-canvas
 //! maps, draws and answers pointer input on the device the page's `GpuHost` shares.
 
-use orbital_canvas::web3d::Released;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -82,17 +81,7 @@ impl Canvas3D {
     #[wasm_bindgen(js_name = pointerUp)]
     pub fn pointer_up(&mut self, id: i32, x: f32, y: f32, unit_events: bool, tile_events: bool) -> Result<String, JsError> {
         let released = self.inner.pointer_up(id, x, y, unit_events, tile_events).map_err(|e| JsError::new(&e))?;
-        Ok(match released {
-            Some(Released::Pick(orbital_canvas::scene3d::Pick::Unit { id, x, z })) => {
-                serde_json::json!({ "unit": { "id": id, "x": x, "z": z } })
-            }
-            Some(Released::Pick(orbital_canvas::scene3d::Pick::Tile { x, z })) => serde_json::json!({ "tile": { "x": x, "z": z } }),
-            Some(Released::Select(id)) => serde_json::json!({ "select": { "id": id } }),
-            Some(Released::Move { id, x, y }) => serde_json::json!({ "move": { "id": id, "x": x, "y": y } }),
-            Some(Released::Shape(payload)) => serde_json::json!({ "shape": payload }),
-            None => serde_json::Value::Null,
-        }
-        .to_string())
+        serde_json::to_string(&orbital_canvas::canvas_wire::PointerAnswer(released)).map_err(|e| JsError::new(&e.to_string()))
     }
 
     pub fn wheel(&mut self, delta_y: f32) -> bool {
