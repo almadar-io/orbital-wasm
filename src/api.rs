@@ -142,6 +142,11 @@ impl KernelApi {
         Ok(text)
     }
 
+    /// The drawables list this kernel kept as `{ "$kept": id }`, while it still holds it.
+    pub fn kept(&self, id: u64) -> Option<Value> {
+        self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).kept(id)
+    }
+
     /// The held-value ids the kernel has let go of since the last call, as a JSON array; the host drops them.
     pub fn held_released(&self) -> String {
         let released = self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take_released();
@@ -411,17 +416,6 @@ impl KernelApi {
         self.record(self.embedded().frames_resync().map(|resync| self.json(&resync)).transpose())
     }
 
-    pub fn tick(
-        &self,
-        trait_name: &str,
-        tick_name: &str,
-        entity_id: Option<&str>,
-    ) -> Result<String, String> {
-        self.record((|| {
-            self.json(&self.embedded().tick(trait_name, tick_name, entity_id)?)
-        })())
-    }
-
     /// `None` when no tick is due this frame.
     pub fn frame(&self, now_ms: u64) -> Result<Option<String>, String> {
         self.record((|| match self.embedded().frame(now_ms)? {
@@ -433,14 +427,6 @@ impl KernelApi {
                 self.json(&wire).map(Some)
             }
         })())
-    }
-
-    pub fn frame_pause(&self) {
-        self.embedded().frame_pause();
-    }
-
-    pub fn frame_resume(&self) {
-        self.embedded().frame_resume();
     }
 
     pub fn tick_count(&self) -> usize {
@@ -458,6 +444,11 @@ impl KernelApi {
     /// The identity this client holds as `FrameIdentity` JSON, for the browser to keep; `None` while pending.
     pub fn session_identity(&self) -> Result<Option<String>, String> {
         self.embedded().session_identity_frame().map(|identity| to_json(&identity)).transpose()
+    }
+
+    /// The `@user` the kernel binds for this client's session, as JSON.
+    pub fn session_viewer(&self) -> Result<String, String> {
+        self.record(self.embedded().session_viewer().and_then(|user| to_json(&user)))
     }
 
     pub fn session_theme(&self) -> Option<String> {
@@ -608,7 +599,7 @@ impl KernelApi {
     pub fn remount(&self, traits_json: &str) -> Result<String, String> {
         self.record(
             parse::<Vec<String>>(traits_json, "traits_json")
-                .map(|t| self.embedded().remount(t))
+                .and_then(|t| self.embedded().remount(t))
                 .and_then(|left| self.json(&left)),
         )
     }
@@ -640,7 +631,7 @@ impl KernelApi {
 
     pub fn mount(&self, traits_json: &str) -> Result<(), String> {
         self.record(
-            parse::<Vec<String>>(traits_json, "traits_json").map(|t| self.embedded().mount(t)),
+            parse::<Vec<String>>(traits_json, "traits_json").and_then(|t| self.embedded().mount(t)),
         )
     }
 
@@ -679,7 +670,7 @@ impl KernelApi {
     pub fn unmount(&self, traits_json: &str) -> Result<String, String> {
         self.record(
             parse::<Vec<String>>(traits_json, "traits_json")
-                .map(|t| self.embedded().unmount(t))
+                .and_then(|t| self.embedded().unmount(t))
                 .and_then(|left| self.json(&left)),
         )
     }

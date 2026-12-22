@@ -50,17 +50,16 @@ fn step(kernel: &KernelApi, step: &Value) -> Value {
             &text("response"),
             Some(&text("alreadyDelivered")),
         )),
-        "tick" => reported(kernel.tick(s("trait"), s("tick"), entity)),
         "frame" => match kernel.frame(step["nowMs"].as_u64().unwrap()) {
             Ok(None) => Value::Null,
             other => reported(other.map(|o| o.unwrap())),
         },
         "framePause" => {
-            kernel.frame_pause();
+            kernel.embedded().frame_pause();
             Value::Null
         }
         "frameResume" => {
-            kernel.frame_resume();
+            kernel.embedded().frame_resume();
             Value::Null
         }
         "tickCount" => json!(kernel.tick_count()),
@@ -1417,7 +1416,7 @@ fn measure_json_against_cbor_on_the_session_wire() {
         let kernel = KernelApi::new(&schema, script["clientId"].as_str().unwrap()).unwrap();
         for s in script["steps"].as_array().unwrap() {
             let answer = step(&kernel, s);
-            if matches!(s["op"].as_str().unwrap(), "dispatch" | "apply" | "tick" | "frame" | "snapshot") && !answer.is_null() {
+            if matches!(s["op"].as_str().unwrap(), "dispatch" | "apply" | "frame" | "snapshot") && !answer.is_null() {
                 messages.push(answer);
             }
         }
@@ -1592,7 +1591,7 @@ fn a_kernel_keeping_orbital_canvases_hands_their_drawables_to_this_module_by_id(
     let answer = parsed(&kernel.dispatch("TaskCRUD", None, "CREATE", None).unwrap());
     let drawables = canvas_drawables(&answer);
     let id = drawables["$kept"].as_u64().unwrap_or_else(|| panic!("kept marker, got {drawables} in {answer}"));
-    let list = orbital_core::held_values::kept(id).expect("the kernel holds its list");
+    let list = kernel.kept(id).expect("the kernel holds its list");
     assert_eq!(serde_json::to_value(&list).unwrap()[0]["text"], json!("hi"));
 }
 
@@ -1610,8 +1609,23 @@ fn a_kept_list_an_expression_built_is_still_held_after_the_answer() {
     let answer = parsed(&kernel.dispatch("TaskCRUD", None, "CREATE", None).unwrap());
     let drawables = canvas_drawables(&answer);
     let id = drawables["$kept"].as_u64().unwrap_or_else(|| panic!("kept marker, got {drawables} in {answer}"));
-    let list = orbital_core::held_values::kept(id).expect("the kernel holds the list its expression built");
+    let list = kernel.kept(id).expect("the kernel holds the list its expression built");
     assert_eq!(serde_json::to_value(&list).unwrap()[1]["text"], json!("yo"));
+}
+
+#[test]
+fn a_kept_list_is_read_only_through_the_kernel_that_holds_it() {
+    let keeping = || {
+        let kernel = KernelApi::new(&canvas_program(), "c").unwrap();
+        kernel.keep_scenes(r#"[{ "type": "canvas", "props": { "painter": "orbital", "mode": "2d" } }]"#).unwrap();
+        kernel.dispatch("TaskCRUD", None, "INIT", None).unwrap();
+        kernel
+    };
+    let (holder, other) = (keeping(), keeping());
+    let answer = parsed(&holder.dispatch("TaskCRUD", None, "CREATE", None).unwrap());
+    let id = canvas_drawables(&answer)["$kept"].as_u64().expect("kept marker");
+    assert_eq!(other.kept(id), None, "another kernel's number does not resolve");
+    assert!(holder.kept(id).is_some(), "control: the holder reads its own list");
 }
 
 #[test]
@@ -1823,7 +1837,7 @@ fn p_086_drive(kernel: &KernelApi, now: u64, kinds: &mut std::collections::BTree
         if std::env::var("P086_KEEP").is_ok() {
             for id in text.match_indices(r#""$kept":"#).filter_map(|(i, m): (usize, &str)| text[i + m.len()..].split(|c: char| !c.is_ascii_digit()).next().and_then(|n| n.parse::<u64>().ok())) {
                 let kinds: Vec<String> = outs.as_array().map(|a| a.iter().filter_map(|o| o["kind"].as_str().map(str::to_string)).collect()).unwrap_or_default();
-                println!("P086 kept {id} held={} in {kinds:?}", orbital_core::held_values::kept(id).is_some());
+                println!("P086 kept {id} held={} in {kinds:?}", kernel.kept(id).is_some());
             }
         }
         let outs = outs.as_array().unwrap();

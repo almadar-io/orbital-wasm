@@ -367,30 +367,9 @@ impl Kernel {
             .map_err(js))
     }
 
-    pub fn tick(
-        &self,
-        trait_name: &str,
-        tick_name: &str,
-        entity_id: Option<String>,
-    ) -> Result<String, JsError> {
-        self.pumped(self.api
-            .tick(trait_name, tick_name, entity_id.as_deref())
-            .map_err(js))
-    }
-
     /// `undefined` when no tick is due this frame.
     pub fn frame(&self, now_ms: f64) -> Result<Option<String>, JsError> {
         self.pumped(self.api.frame(now_ms as u64).map_err(js))
-    }
-
-    #[wasm_bindgen(js_name = framePause)]
-    pub fn frame_pause(&self) {
-        self.api.frame_pause();
-    }
-
-    #[wasm_bindgen(js_name = frameResume)]
-    pub fn frame_resume(&self) {
-        self.api.frame_resume();
     }
 
     #[wasm_bindgen(js_name = tickCount)]
@@ -409,6 +388,12 @@ impl Kernel {
     #[wasm_bindgen(js_name = sessionIdentity)]
     pub fn session_identity(&self) -> Result<Option<String>, JsValue> {
         self.api.session_identity().map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// The session's viewer as JSON text `{user, signedIn}`; throws when it cannot be read.
+    #[wasm_bindgen(js_name = sessionViewer)]
+    pub fn session_viewer(&self) -> Result<String, JsValue> {
+        self.api.session_viewer().map_err(|e| JsValue::from_str(&e))
     }
 
     /// The theme key bound to this client's session (`theme/set`, mirrored from the server's frames), or `undefined`.
@@ -463,7 +448,7 @@ impl Kernel {
     }
 
     /// `keep_json`: the `render-ui`s whose drawables this page's scene canvas reads in this module (EXEC-DIST-16), a
-    /// JSON array of `{ "type", "props" }`; their drawables cross as `{ "$kept": n }` (`SceneCanvas.setSceneKept`).
+    /// JSON array of `{ "type", "props" }`; their drawables cross as `{ "$kept": n }`, which `SceneCanvas.setSceneKept` reads from this kernel.
     #[wasm_bindgen(js_name = keepScenes)]
     pub fn keep_scenes(&self, keep_json: &str) -> Result<(), JsError> {
         self.api.keep_scenes(keep_json).map_err(js)
