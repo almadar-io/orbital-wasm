@@ -16,7 +16,7 @@ fn schema() -> Value {
             "name": "Main",
             "entity": { "name": "Note", "persistence": "persistent", "read_policy": true, "create_policy": true, "update_policy": true, "delete_policy": true, "collection": "notes", "fields": [{ "name": "id", "type": "string" }, { "name": "title", "type": "string" }] },
             "traits": [{
-                "name": "Draft", "linkedEntity": "Note",
+                "name": "Draft", "linkedEntity": "Note", "emits": [{ "event": "MOVED" }],
                 "stateMachine": {
                     "states": [{ "name": "editing", "isInitial": true }, { "name": "saving" }, { "name": "saved" }, { "name": "failed" }],
                     "transitions": [
@@ -25,6 +25,10 @@ fn schema() -> Value {
                         { "from": "saving", "to": "failed", "event": "SAVE_FAILED" }
                     ]
                 }
+            }, {
+                "name": "Watcher", "linkedEntity": "Note",
+                "listens": [{ "event": "MOVED", "source": { "kind": "trait", "trait": "Draft" } }],
+                "stateMachine": { "states": [{ "name": "idle", "isInitial": true }], "transitions": [] }
             }]
         }]
     })
@@ -162,7 +166,7 @@ fn the_mount_ledger_is_driven_by_json_and_a_bad_list_is_refused() {
 #[test]
 fn the_tick_relay_opens_a_window_once_and_its_wake_hands_the_newest() {
     let api = ServerApi::new(&schema().to_string()).unwrap();
-    let stamped = |x: u32| json!({ "event": "MOVED", "payload": x, "clientId": "tab-1", "tick": "beat", "sourceTrait": "Draft" }).to_string();
+    let stamped = |x: u32| json!({ "event": "MOVED", "payload": x, "clientId": "tab-1", "tick": "beat", "targetTrait": "Watcher", "sourceTrait": "Draft" }).to_string();
     assert!(api.relay_tick("Main", &stamped(1), 0).unwrap());
     assert!(api.relay_tick("Main", &stamped(2), 10).unwrap());
     assert!(api.next_wake_in_ms(10).is_some_and(|ms| ms <= 40));
@@ -558,7 +562,7 @@ fn emitted_by(api: &ServerApi, view: bool) -> Vec<String> {
     let step = progress(&api.start("Main", &json!({ "event": "GO", "targetTrait": "Source" }).to_string()).unwrap());
     assert_eq!(step["status"], "done", "{step:#}");
     let response = if view {
-        progress(&api.client_view(&step["response"].to_string()).unwrap())
+        progress(&api.client_view(&step["response"].to_string(), None).unwrap())
     } else {
         step["response"].clone()
     };
@@ -577,8 +581,30 @@ fn g_orbital_shell_typescript_143_client_view_drops_an_emit_only_server_traits_l
 fn control_the_full_response_keeps_the_server_only_emit_and_a_bad_response_is_refused() {
     let api = ServerApi::new(&handoff_program().to_string()).unwrap();
     assert!(emitted_by(&api, false).contains(&"HANDOFF".to_string()));
-    let err = api.client_view("{not json").unwrap_err();
+    let err = api.client_view("{not json", None).unwrap_err();
     assert_eq!(api.last_error(), err);
+}
+
+/// The ids of the fetched `Job` rows `clientView` leaves for `page-1`, whose rule reads open rows only.
+fn viewed_row_ids(rows: Value) -> Vec<String> {
+    let mut program = handoff_program();
+    program["orbitals"][0]["entity"]["read_policy"] = json!(["=", "@entity.open", true]);
+    let api = ServerApi::new(&program.to_string()).unwrap();
+    let step = progress(&api.start("Main", &json!({ "event": "GO", "targetTrait": "Source" }).to_string()).unwrap());
+    let mut response = step["response"].clone();
+    response["effectResults"] = json!([{ "effect": "fetch", "entityType": "Job", "success": true, "data": rows }]);
+    let view = progress(&api.client_view(&response.to_string(), Some("page-1")).unwrap());
+    view["effectResults"][0]["data"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap().to_string()).collect()
+}
+
+#[test]
+fn client_view_removes_a_row_the_client_may_not_read() {
+    assert_eq!(viewed_row_ids(json!([{ "id": "shut", "open": false }, { "id": "open", "open": true }])), ["open"]);
+}
+
+#[test]
+fn control_client_view_keeps_every_row_the_client_may_read() {
+    assert_eq!(viewed_row_ids(json!([{ "id": "a", "open": true }, { "id": "b", "open": true }])), ["a", "b"]);
 }
 
 #[test]

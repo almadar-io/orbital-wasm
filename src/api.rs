@@ -821,12 +821,10 @@ impl ServerApi {
         self.record(self.embedded.tls_complete_json(key, outcome_json))
     }
 
-    pub fn live_item_delivered(
-        &self,
-        item_json: &str,
-        client_id: Option<&str>,
-    ) -> Result<bool, String> {
-        self.record(self.embedded.live_item_delivered(item_json, client_id))
+    /// The `program/live` value `client_id` (none: the anonymous viewer) receives for one `LiveBroadcastItem`, without
+    /// the rows it may not read; `None` when the item does not reach it.
+    pub fn live_item_for_client(&self, item_json: &str, client_id: Option<&str>) -> Result<Option<String>, String> {
+        self.record(self.embedded.live_item_for_client(item_json, client_id))
     }
 
     pub fn dispatch_stream(&self) -> Result<String, String> {
@@ -852,11 +850,6 @@ impl ServerApi {
             let host = orbital_core::HostRan { orbital: ran.orbital, trait_name: &ran.trait_name, event: &ran.event, payload: &payload, entity_id: ran.entity_id.as_deref() };
             to_json(&self.embedded.kernel().live_items_of_completion(&host, response, client_id))
         })())
-    }
-
-    /// The `program/live` value of one item (`LiveBroadcastItem` JSON), with its feed text.
-    pub fn live_frame(&self, item_json: &str) -> Result<String, String> {
-        self.record(self.embedded.kernel().live_frame_json(item_json))
     }
 
     /// Open a live stream of `client`, resumed after the frame `since` names; answers the stream's id.
@@ -1044,13 +1037,10 @@ impl ServerApi {
         self.embedded.kernel().browser_runs(trait_name)
     }
 
-    /// What a browser is told of `response_json` (an `EventResponse`): the kernel's client view (EXEC-DIST-8), as JSON.
-    pub fn client_view(&self, response_json: &str) -> Result<String, String> {
-        self.record(
-            parse::<EventResponse>(response_json, "response_json")
-                .map(|response| self.embedded.kernel().client_view(response))
-                .and_then(|view| to_json(&view)),
-        )
+    /// What the browser of `client_id` (none: the anonymous viewer) is told of `response_json` (an `EventResponse`): the
+    /// kernel's client view (EXEC-DIST-8), only the rows that viewer may read, as JSON.
+    pub fn client_view(&self, response_json: &str, client_id: Option<&str>) -> Result<String, String> {
+        self.record(self.embedded.client_view_json(response_json, client_id))
     }
 
     /// The kernel's mounts for a client opening `route_path`, `MountSeed[]` as JSON.
@@ -1363,6 +1353,11 @@ pub fn evaluate_guards(context_json: &str, guards_json: &str) -> Result<String, 
     orbital_core::embed::eval_wire::evaluate_guards_json(context_json, guards_json)
 }
 
+/// A form's `rules_json` (`FormRulesWire`) against its `values_json` (`FormValuesWire`): `FormOutcomesWire` as JSON.
+pub fn form_outcomes(rules_json: &str, values_json: &str) -> Result<String, String> {
+    orbital_core::embed::eval_wire::form_outcomes_json(rules_json, values_json)
+}
+
 /// Whether each row action is drawn for a row (`boolean[]` as JSON).
 pub fn row_actions_shown(actions_json: &str, row_json: &str, bindings_json: &str) -> Result<String, String> {
     orbital_core::embed::eval_wire::row_actions::row_actions_shown_json(actions_json, row_json, bindings_json)
@@ -1407,6 +1402,12 @@ pub fn host_ask_route(completion_json: &str, outcome_json: &str) -> Result<Optio
         Some(route) => to_json(&route).map(Some),
         None => Ok(None),
     }
+}
+
+/// `browser/read-file` over `args_json` (`Value[]`), answered as `{ ok } | { error, kind }`.
+pub fn read_picked_file(args_json: &str) -> Result<String, String> {
+    let args: Vec<orbital_core::Value> = parse(args_json, "args_json")?;
+    to_json(&orbital_core::host_ask::read_picked_file(&args))
 }
 
 /// The declared locale `path` renders under: the one its first segment names, else the viewer's when declared, else the

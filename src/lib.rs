@@ -794,14 +794,14 @@ impl Server {
         Ok(self.api.close_session_stream(flight_id(id)?))
     }
 
-    #[wasm_bindgen(js_name = liveItemDelivered)]
-    pub fn live_item_delivered(
+    #[wasm_bindgen(js_name = liveItemForClient)]
+    pub fn live_item_for_client(
         &self,
         item_json: &str,
         client_id: Option<String>,
-    ) -> Result<bool, JsError> {
+    ) -> Result<Option<String>, JsError> {
         self.api
-            .live_item_delivered(item_json, client_id.as_deref())
+            .live_item_for_client(item_json, client_id.as_deref())
             .map_err(js)
     }
 
@@ -823,11 +823,6 @@ impl Server {
     #[wasm_bindgen(js_name = liveItemsCompletion)]
     pub fn live_items_completion(&self, ran_json: &str, response_json: &str, client_id: Option<String>) -> Result<String, JsError> {
         self.api.live_items_completion(ran_json, response_json, client_id.as_deref()).map_err(js)
-    }
-
-    #[wasm_bindgen(js_name = liveFrame)]
-    pub fn live_frame(&self, item_json: &str) -> Result<String, JsError> {
-        self.api.live_frame(item_json).map_err(js)
     }
 
     #[wasm_bindgen(js_name = openLiveStream)]
@@ -949,8 +944,8 @@ impl Server {
     }
 
     #[wasm_bindgen(js_name = clientView)]
-    pub fn client_view(&self, response_json: &str) -> Result<String, JsError> {
-        self.api.client_view(response_json).map_err(js)
+    pub fn client_view(&self, response_json: &str, client_id: Option<String>) -> Result<String, JsError> {
+        self.api.client_view(response_json, client_id.as_deref()).map_err(js)
     }
 
     #[wasm_bindgen(js_name = routeMounts)]
@@ -1370,6 +1365,13 @@ pub fn evaluate_guards(context_json: &str, guards_json: &str) -> Result<String, 
     api::evaluate_guards(context_json, guards_json).map_err(js)
 }
 
+/// What a form paints: `rulesJson` (`FormRulesWire`) against `valuesJson` (`FormValuesWire`), as `FormOutcomesWire`
+/// JSON. A failing rule throws.
+#[wasm_bindgen(js_name = formOutcomes)]
+pub fn form_outcomes(rules_json: &str, values_json: &str) -> Result<String, JsError> {
+    api::form_outcomes(rules_json, values_json).map_err(js)
+}
+
 /// Whether each row action is drawn for a row, by the kernel (`boolean[]` as JSON).
 #[wasm_bindgen(js_name = rowActionsShown)]
 pub fn row_actions_shown(actions_json: &str, row_json: &str, bindings_json: &str) -> Result<String, JsError> {
@@ -1415,6 +1417,12 @@ pub fn route_params(pattern: &str, route: &str) -> Result<String, JsError> {
 #[wasm_bindgen(js_name = hostAskRoute)]
 pub fn host_ask_route(completion_json: &str, outcome_json: &str) -> Result<Option<String>, JsError> {
     api::host_ask_route(completion_json, outcome_json).map_err(js)
+}
+
+/// `browser/read-file` over the ask's args: `{ ok } | { error, kind }` as JSON.
+#[wasm_bindgen(js_name = readPickedFile)]
+pub fn read_picked_file(args_json: &str) -> Result<String, JsError> {
+    api::read_picked_file(args_json).map_err(js)
 }
 
 #[wasm_bindgen(js_name = localeOfPath)]
