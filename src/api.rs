@@ -10,7 +10,7 @@ use orbital_core::runtime::kernel::request::RequestCaller;
 use orbital_core::runtime::kernel::EntryError;
 use orbital_core::runtime::TraitSnapshot;
 use orbital_core::{EventResponse, OrbitalSchema, Value};
-use orbital_core::program_ref::{HeldPrograms, ProgramDigest, ProgramRef};
+use orbital_core::program_ref::{HeldPrograms, ProgramDigest, ProgramRef, ProgramRefError};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -174,12 +174,16 @@ impl KernelApi {
         Self::boot(schema, client_id)
     }
 
-    /// Boots a kernel from a program this module already holds, named by its hash (`program_digest`); a hash it does not
-    /// hold is refused `program-not-held`, and the host opens again with the whole program (G-ORBITAL-CORE-083).
-    pub fn new_held(digest: &str, client_id: &str) -> Result<Self, ApiError> {
+    /// Boots a kernel from a program this module already holds, named by its hash (`program_digest`); `None` for a hash
+    /// it does not hold, and the host opens again with the whole program (G-ORBITAL-CORE-083).
+    pub fn new_held(digest: &str, client_id: &str) -> Result<Option<Self>, ApiError> {
         let digest = ProgramDigest::from_hex(digest).ok_or_else(|| ApiError::Marshal(format!("program-digest: `{digest}` is not a program hash")))?;
-        let schema = ProgramRef::Held(digest).resolve(held_programs()).map_err(|e| ApiError::Marshal(e.to_string()))?;
-        Self::boot(schema, client_id)
+        let schema = match ProgramRef::Held(digest).resolve(held_programs()) {
+            Ok(schema) => schema,
+            Err(ProgramRefError::NotHeld(_)) => return Ok(None),
+            Err(error @ ProgramRefError::Unhashable(_)) => return Err(ApiError::Marshal(error.to_string())),
+        };
+        Self::boot(schema, client_id).map(Some)
     }
 
     fn boot(program: std::sync::Arc<OrbitalSchema>, client_id: &str) -> Result<Self, ApiError> {
@@ -1423,44 +1427,14 @@ pub fn locale_of_path(path: &str, locales_json: &str, viewer: Option<String>) ->
     Ok(orbital_core::messages::viewer_locale_of_path(&locales, path, viewer.as_deref()).map(str::to_string))
 }
 
-/// A `kv/` ask checked by the kernel's own rules (`orbital_core::kv_wire`): `{"ok":{store,mode,action}}` or
-/// `{"error":{kind,message}}`. The browser host only stores.
+/// A `kv/` ask checked by the kernel's own rules (`orbital_core::kv_wire`), answered as its `KvCheckWire`. The browser
+/// host only stores.
 pub fn kv_check_request(op: &str, args_json: &str) -> Result<String, String> {
-    use orbital_core::kv_wire::{check_request, BatchOp, KvAction};
+    use orbital_core::kv_wire::{check_request, KvCheckWire};
     use orbital_core::runtime::os::OsOp;
     let op = OsOp::from_name(op).ok_or_else(|| format!("kv_check_request: {op} is not an os/ operation"))?;
     let args: Vec<orbital_core::Value> = parse(args_json, "args_json")?;
-    let out = match check_request(op, &args) {
-        Err(e) => serde_json::json!({ "error": { "kind": e.kind.as_str(), "message": e.message } }),
-        Ok(request) => {
-            let action = match request.action {
-                KvAction::Get { key } => serde_json::json!({ "kind": "get", "key": key }),
-                KvAction::Put { key, value } => {
-                    serde_json::json!({ "kind": "put", "key": key, "value": orbital_core::json_value::value_to_json(&value) })
-                }
-                KvAction::Delete { key } => serde_json::json!({ "kind": "delete", "key": key }),
-                KvAction::Scan { prefix, limit } => serde_json::json!({ "kind": "scan", "prefix": prefix, "limit": limit }),
-                KvAction::Batch(ops) => {
-                    let ops: Vec<serde_json::Value> = ops
-                        .into_iter()
-                        .map(|item| match item {
-                            BatchOp::Put(key, value) => serde_json::json!({
-                                "kind": "put", "key": key, "value": orbital_core::json_value::value_to_json(&value)
-                            }),
-                            BatchOp::Delete(key) => serde_json::json!({ "kind": "delete", "key": key }),
-                        })
-                        .collect();
-                    serde_json::json!({ "kind": "batch", "ops": ops })
-                }
-            };
-            let mode = match request.mode {
-                orbital_core::runtime::os_grants::KvMode::Read => "read",
-                orbital_core::runtime::os_grants::KvMode::Write => "write",
-            };
-            serde_json::json!({ "ok": { "store": request.store, "mode": mode, "action": action } })
-        }
-    };
-    Ok(out.to_string())
+    to_json(&KvCheckWire::from(check_request(op, &args)))
 }
 
 /// The entries (`{key,value}[]` as JSON) a scan returns: those under `prefix`, in UTF-8 byte order, cut to `limit`.
