@@ -34,6 +34,20 @@ fn schema() -> Value {
     })
 }
 
+/// `Draft` on a `boot` page only: one program-wide instance, whichever session's event reaches it.
+fn boot_draft(mut program: Value) -> Value {
+    program["orbitals"][0]["pages"] = json!([{ "name": "Bg", "path": "", "protocol": "boot", "traits": [{ "ref": "Draft" }] }]);
+    program
+}
+
+#[test]
+fn control_an_unnamed_callers_save_on_a_session_trait_leaves_the_programs_instance_alone() {
+    let (server, _) = stored(&schema());
+    let done = progress(&server.start("Main", &save()).unwrap());
+    assert_eq!(done["response"]["states"]["Draft"], json!("saved"), "{done:#}");
+    assert_eq!(server.api().get_state("Draft", None), "editing");
+}
+
 fn progress(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
@@ -54,7 +68,11 @@ fn run(create: &dyn Fn(&Value) -> Value) -> (Value, ServerApi) {
 }
 
 fn run_with_read(create: &dyn Fn(&Value) -> Value, read: &dyn Fn(&Value) -> Value) -> (Value, ServerApi) {
-    let api = ServerApi::new(&schema().to_string()).unwrap();
+    run_program(&boot_draft(schema()), create, read)
+}
+
+fn run_program(program: &Value, create: &dyn Fn(&Value) -> Value, read: &dyn Fn(&Value) -> Value) -> (Value, ServerApi) {
+    let api = ServerApi::new(&program.to_string()).unwrap();
     let mut step = progress(
         &api.start(
             "Main",
@@ -536,7 +554,7 @@ fn control_the_same_lambda_program_runs_with_the_language_installed() {
     let api = ServerApi::new(&lambda_program().to_string()).unwrap();
     let step = progress(&pick(&api).unwrap());
     assert_eq!(step["status"], "done", "{step:#}");
-    assert_eq!(api.get_state("Pick", None), "picked");
+    assert_eq!(step["response"]["states"]["Pick"], json!("picked"), "{step:#}");
 }
 
 fn handoff_program() -> Value {
@@ -707,19 +725,19 @@ fn the_kernel_keeps_a_hook_open_while_a_background_tick_runs_and_settles_it_when
     let settle = |api: &ServerApi, emitted: Value| -> Value {
         serde_json::from_str(&api.inbound_settle(&json!({ "emitted": emitted }).to_string(), 0).unwrap()).unwrap()
     };
-    let mut program = schema();
+    let mut program = boot_draft(schema());
     program["orbitals"][0]["traits"][0]["ticks"] = json!([{ "name": "poll", "interval": 1000, "runsInBackground": true, "appliesTo": ["saved"], "effects": [["set", "@entity.title", "polled"]] }]);
-    let (server, _cache) = stored(&program);
-    assert_eq!(progress(&server.start("Main", &save()).unwrap())["status"], "done", "the hook's event leaves Draft in saved");
-    server.api().drive_due(0).unwrap();
-    let held = hold(server.api(), json!([]));
+    let (response, api) = run_program(&program, &|data| json!({ "ok": data }), &|_| json!({"ok":null}));
+    assert_eq!(response["states"]["Draft"], json!("saved"), "the hook's event leaves Draft in saved: {response:#}");
+    api.drive_due(0).unwrap();
+    let held = hold(&api, json!([]));
     let id = held["pending"].as_u64().unwrap_or_else(|| panic!("unanswered with a background tick in its state, the kernel keeps it open: {held}"));
-    assert_eq!(settle(server.api(), json!([])), json!([]), "a wake that emitted nothing leaves it open");
-    let settled = settle(server.api(), json!([{ "event": "HOOK_DONE", "payload": { "ok": true } }]));
+    assert_eq!(settle(&api, json!([])), json!([]), "a wake that emitted nothing leaves it open");
+    let settled = settle(&api, json!([{ "event": "HOOK_DONE", "payload": { "ok": true } }]));
     assert_eq!(settled[0]["id"].as_u64(), Some(id), "the answer event closes the open delivery: {settled}");
     assert!(settled[0].get("answer").is_some());
-    assert_eq!(settle(server.api(), json!([])), json!([]), "a settled delivery is gone");
-    assert!(hold(server.api(), json!([{ "event": "HOOK_DONE", "payload": { "ok": true } }])).get("answer").is_some(), "an answer already emitted is answered at once");
+    assert_eq!(settle(&api, json!([])), json!([]), "a settled delivery is gone");
+    assert!(hold(&api, json!([{ "event": "HOOK_DONE", "payload": { "ok": true } }])).get("answer").is_some(), "an answer already emitted is answered at once");
     let (quiet, _) = stored(&schema());
     assert_eq!(progress(&quiet.start("Main", &save()).unwrap())["status"], "done");
     assert!(hold(quiet.api(), json!([])).get("answer").is_some(), "control: no background tick, nothing to wait for");
