@@ -1043,12 +1043,6 @@ impl Server {
             .set_unconnected_session_expiry(expiry_ms.map(|ms| ms.max(0.0) as u64));
     }
 
-    #[wasm_bindgen(js_name = setTickRelayInterval)]
-    pub fn set_tick_relay_interval(&self, interval_ms: f64) {
-        self.api
-            .set_tick_relay_interval(interval_ms.max(0.0) as u64);
-    }
-
     #[wasm_bindgen(js_name = wake)]
     pub fn wake(&self, now_ms: f64) -> Result<String, JsError> {
         self.api.wake(now_ms.max(0.0) as u64).map_err(js)

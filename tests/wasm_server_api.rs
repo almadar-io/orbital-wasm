@@ -164,7 +164,7 @@ fn the_mount_ledger_is_driven_by_json_and_a_bad_list_is_refused() {
 }
 
 #[test]
-fn the_tick_relay_opens_a_window_once_and_its_wake_hands_the_newest() {
+fn the_tick_relay_is_gone_a_stamped_request_relays_nothing() {
     let api = ServerApi::new(&schema().to_string()).unwrap();
     let stamped = |x: u32| json!({ "event": "MOVED", "payload": x, "clientId": "tab-1", "tick": "beat", "targetTrait": "Watcher", "sourceTrait": "Draft" }).to_string();
     let mount = json!({ "event": "INIT", "clientId": "tab-1", "mount": [{ "trait": "Watcher", "event": "INIT" }] }).to_string();
@@ -179,14 +179,9 @@ fn the_tick_relay_opens_a_window_once_and_its_wake_hands_the_newest() {
     };
     finish(&mount);
     finish(&stamped(1));
-    assert!(api.next_wake_in_ms(0).is_some_and(|ms| ms <= 50));
     finish(&stamped(2));
-    assert!(api.next_wake_in_ms(10).is_some_and(|ms| ms <= 40));
     let woke: Value = serde_json::from_str(&api.wake(50).unwrap()).unwrap();
-    let items = woke["relayed"].as_array().unwrap();
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["payload"].as_f64(), Some(2.0));
-    assert_eq!(items[0]["originClientId"], json!("tab-1"));
+    assert_eq!(woke["relayed"], json!([]), "{woke:#}");
     assert!(woke["ticks"].is_object());
 }
 

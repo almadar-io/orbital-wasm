@@ -1106,13 +1106,8 @@ impl ServerApi {
         self.embedded.kernel().set_unconnected_session_expiry(expiry_ms.map(std::time::Duration::from_millis));
     }
 
-    /// The relay window's length in ms.
-    pub fn set_tick_relay_interval(&self, interval_ms: u64) {
-        self.embedded.set_tick_relay_interval(interval_ms);
-    }
-
     /// One wake of the program's clock at monotonic `now_ms` (`EmbeddedServer::wake`), as `Wake` JSON: the ticks due by
-    /// orbital, the relayed items whose window closed, and the next wake.
+    /// orbital, the published live items, and the next wake.
     pub fn wake(&self, now_ms: u64) -> Result<String, String> {
         self.record(to_json(&self.embedded.wake(now_ms)))
     }
