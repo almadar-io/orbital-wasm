@@ -582,7 +582,7 @@ impl KernelApi {
     pub fn resolve_rows(&self, ref_json: &str) -> Result<String, String> {
         self.record(
             parse::<orbital_core::runtime::row_query::RowSetRef>(ref_json, "ref_json")
-                .and_then(|reference| self.embedded().resolve_rows(&reference))
+                .and_then(|reference| self.port.kernel().resolve_rows_through(&reference, None))
                 .and_then(|page| self.json(&page)),
         )
     }
@@ -1307,6 +1307,14 @@ pub fn contract_query_without_program(query_json: &str) -> Result<String, String
         .and_then(|answer| to_json(&answer))
 }
 
+/// The traits each of `traits_json` (a `TraitDefinition[]`) embeds, by the kernel: `string[][]` as JSON, in the order given.
+pub fn embedded_trait_refs(traits_json: &str) -> Result<String, String> {
+    // A trait nests as deep as its expressions: read as a resolved program is, past serde_json's default depth.
+    orbital_core::json_value::parse_deep_json::<Vec<orbital_core::schema::types::TraitDefinition>>(traits_json, "traits_json")
+        .and_then(|traits| orbital_core::embed::embedded_trait_refs(&traits))
+        .and_then(|refs| to_json(&refs))
+}
+
 /// The names of the `os/` operations whose keyed call may defer its completion, as a JSON array.
 pub fn os_deferring_ops() -> Result<String, String> {
     orbital_core::embed::os_deferring_ops_json()
@@ -1468,6 +1476,21 @@ pub fn localize_orb(value_json: &str, lang: &str) -> Result<String, String> {
 /// as JSON, with a trace per effect, the events raised, the writes made and the row after them.
 pub fn trace_effects(context_json: &str, effects_json: &str) -> Result<String, String> {
     orbital_core::embed::eval_wire::trace_effects_json(context_json, effects_json)
+}
+
+#[cfg(test)]
+mod embedded_trait_refs_tests {
+    use super::embedded_trait_refs;
+
+    #[test]
+    fn the_export_answers_a_list_per_trait_and_refuses_text_that_is_no_trait_list() {
+        let traits = r#"[
+            {"name":"A","stateMachine":{"states":[{"name":"on","isInitial":true}],"transitions":[{"from":"on","to":"on","event":"INIT","effects":[["render-ui","main",{"type":"box","children":["@trait.B"]}]]}]}},
+            {"name":"B","stateMachine":{"states":[{"name":"on","isInitial":true}],"transitions":[]}}
+        ]"#;
+        assert_eq!(embedded_trait_refs(traits).unwrap(), r#"[["B"],[]]"#);
+        assert!(embedded_trait_refs("{not json").is_err());
+    }
 }
 
 #[cfg(test)]

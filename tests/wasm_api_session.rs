@@ -1989,3 +1989,42 @@ fn p_086_page_open_workload() {
     println!("P086 route={route} repeat={repeat} mean_ms={mean:.1} min_ms={min:.1} max_ms={max:.1}");
     println!("P086 outs {kinds:?}");
 }
+
+fn row_set_kernel(persistence: &str) -> KernelApi {
+    let schema = json!({
+        "name": "rows", "typeContractVersion": 1, "orbitals": [{
+            "name": "Main",
+            "entity": {
+                "name": "Ticket", "persistence": persistence,
+                "fields": [{ "name": "id", "type": "string" }, { "name": "title", "type": "string" }],
+                "read_policy": true
+            },
+            "traits": [{ "name": "Tickets", "linkedEntity": "Ticket", "stateMachine": {
+                "states": [{ "name": "idle", "isInitial": true }],
+                "transitions": [{ "from": "idle", "to": "idle", "event": "INIT", "effects": [] }]
+            } }],
+            "pages": [{ "name": "Home", "path": "/", "traits": [{ "ref": "Tickets" }] }]
+        }]
+    });
+    KernelApi::new(&schema.to_string(), "resolve-rows").unwrap()
+}
+
+fn ticket_reference() -> String {
+    json!({ "entityType": "Ticket", "ids": ["t1"], "total": 1, "query": {} }).to_string()
+}
+
+#[test]
+fn a_reference_to_a_server_held_entity_is_refused_by_a_client_with_no_server() {
+    let kernel = row_set_kernel("persistent");
+    let error = kernel.resolve_rows(&ticket_reference()).unwrap_err();
+    assert!(error.contains("held by a server"), "{error}");
+    assert!(kernel.last_error().contains("held by a server"), "{}", kernel.last_error());
+}
+
+#[test]
+fn control_a_reference_to_a_browser_held_entity_resolves_against_this_kernels_rows() {
+    let kernel = row_set_kernel("runtime");
+    kernel.seed("Ticket", &json!([{ "id": "t1", "title": "alpha" }]).to_string()).unwrap();
+    let page = parsed(&kernel.resolve_rows(&ticket_reference()).unwrap());
+    assert_eq!(page["rows"][0]["title"], "alpha", "{page}");
+}

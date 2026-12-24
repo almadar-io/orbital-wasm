@@ -514,7 +514,8 @@ impl Kernel {
         self.api.set_frame_effect_results(carry);
     }
 
-    /// A row-set reference resolved against this kernel's rows for its current user (`{ rows, total }`).
+    /// A row-set reference resolved against this kernel's rows for its current user (`{ rows, total }`); a reference to a
+    /// server-held entity is refused, this client has no server to ask.
     #[wasm_bindgen(js_name = resolveRows)]
     pub fn resolve_rows(&self, ref_json: &str) -> Result<String, JsError> {
         self.api.resolve_rows(ref_json).map_err(js)
@@ -1326,6 +1327,12 @@ pub fn refusal_of_answer(status: u16, body: &str) -> Result<String, JsError> {
 #[wasm_bindgen(js_name = contractQueryWithoutProgram)]
 pub fn contract_query_without_program(query_json: &str) -> Result<String, JsError> {
     api::contract_query_without_program(query_json).map_err(js)
+}
+
+/// The traits each of a `TraitDefinition[]` (as JSON) embeds, by the kernel: `string[][]` as JSON, in the order given.
+#[wasm_bindgen(js_name = embeddedTraitRefs)]
+pub fn embedded_trait_refs(traits_json: &str) -> Result<String, JsError> {
+    api::embedded_trait_refs(traits_json).map_err(js)
 }
 
 /// The names of the `os/` operations whose keyed call may defer its completion, as a JSON array.
