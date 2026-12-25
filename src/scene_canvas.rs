@@ -157,6 +157,12 @@ impl SceneCanvas {
         self.inner.semantic_tree()
     }
 
+    /// Where the current frame shows a figure and a camera, by drawable id, springs and glides included, as JSON
+    /// `{ "figure": number[] | null, "camera": number[] | null }`.
+    pub fn drawn(&self, figure: &str, camera: &str) -> Result<String, JsError> {
+        self.inner.drawn(figure, camera).map_err(|e| JsError::new(&e))
+    }
+
     /// The texts below WCAG 2.2 AA contrast against the pixels painted behind them, as JSON
     /// `[{ index, text, size, weight, ratio, required, rect }]` (`ratio` null where nothing is painted behind).
     /// The audit is taken now and runs without holding this canvas, so frames keep drawing while it reads back.
