@@ -112,16 +112,18 @@ impl ServerHandle {
         self.0.fork_program(program_json).map(Self)
     }
 
-    pub fn plain(resolved_schema_json: &str) -> Result<Self, ApiError> {
-        ServerApi::new(resolved_schema_json).map(Self)
+    /// A server on a host that states the program's halves, `"whole"` or `"split"` (EXEC-TICK-3).
+    pub fn plain(resolved_schema_json: &str, halves: &str) -> Result<Self, ApiError> {
+        ServerApi::with_halves_lazy(resolved_schema_json, halves, None).map(Self)
     }
 
     /// [`Self::plain`] with the source the kernel loads lazy orbitals through (EXEC-LOAD-2).
     pub fn plain_lazy(
         resolved_schema_json: &str,
+        halves: &str,
         lazy: std::sync::Arc<dyn orbital_core::runtime::LazySource>,
     ) -> Result<Self, ApiError> {
-        ServerApi::with_lazy_source(resolved_schema_json, Some(lazy)).map(Self)
+        ServerApi::with_halves_lazy(resolved_schema_json, halves, Some(lazy)).map(Self)
     }
 
     /// Everything of the server that is not a flight.

@@ -16,7 +16,7 @@ installLanguage(languageBundle());
 
 function run(script) {
   const schema = readFileSync(join(embed, 'resolved', `${script.schema}.json`), 'utf8');
-  const kernel = new Kernel(utf8.encode(schema), script.clientId);
+  const kernel = new Kernel(utf8.encode(schema), script.clientId, 'whole');
   let lastError = '';
   const attempt = (call) => {
     try {
@@ -121,7 +121,7 @@ test('control: a changed step breaks the golden', () => {
 
 test('a failed call throws an Error carrying the last_error message', () => {
   const schema = readFileSync(join(embed, 'resolved', 'basic-entity.json'), 'utf8');
-  const kernel = new Kernel(utf8.encode(schema), 'c');
+  const kernel = new Kernel(utf8.encode(schema), 'c', 'whole');
   assert.throws(() => kernel.dispatch('NoSuchTrait', undefined, 'INIT', undefined), (e) => {
     assert.ok(e instanceof Error);
     assert.equal(kernel.lastError(), e.message);
@@ -131,7 +131,7 @@ test('a failed call throws an Error carrying the last_error message', () => {
 });
 
 test('an empty schema is refused at construction', () => {
-  assert.throws(() => new Kernel(utf8.encode('{"name":"Empty","orbitals":[]}'), 'c'), /resolved schema declares no orbitals/);
+  assert.throws(() => new Kernel(utf8.encode('{"name":"Empty","orbitals":[]}'), 'c', 'whole'), /resolved schema declares no orbitals/);
 });
 
 test('evaluateMany binds a render in one crossing; a failing expression is its own outcome (EXEC-EVAL-7)', () => {
@@ -175,10 +175,10 @@ test('each kernel instance has its own memory, so one growing leaves the other a
   const before = a.memory.buffer.byteLength;
   const big = JSON.parse(readFileSync(join(here, 'fixtures/notes.resolved.json'), 'utf8'));
   big.description = 'x'.repeat(32 * 1024 * 1024);
-  const kernels = [new b.Kernel(utf8.encode(JSON.stringify(big)), 'client-b')];
+  const kernels = [new b.Kernel(utf8.encode(JSON.stringify(big)), 'client-b', 'whole')];
   assert.ok(b.memory.buffer.byteLength > before, 'the second instance grew');
   assert.equal(a.memory.buffer.byteLength, before, 'the first did not');
-  assert.equal(typeof new a.Kernel(notesSchema(), 'client-a').snapshot(), 'string', 'each instance runs its own kernels');
+  assert.equal(typeof new a.Kernel(notesSchema(), 'client-a', 'whole').snapshot(), 'string', 'each instance runs its own kernels');
   kernels.forEach((k) => k.free());
 });
 
@@ -188,7 +188,7 @@ test('an instance nothing references any more has its memory collected', async (
   const module = compiled();
   const held = await (async () => {
     const instance = await createKernelInstance(module, languageBundle());
-    const kernel = new instance.Kernel(notesSchema(), 'client-c');
+    const kernel = new instance.Kernel(notesSchema(), 'client-c', 'whole');
     kernel.free();
     return new WeakRef(instance.memory);
   })();
@@ -218,7 +218,7 @@ test('an instance is made without synchronous instantiation, which a browser mai
   const { createKernelInstance } = await loadInstanceFactory();
   const module = compiled();
   const instance = await withoutSyncInstantiation(() => createKernelInstance(module, languageBundle()));
-  assert.equal(typeof new instance.Kernel(notesSchema(), 'client-e').snapshot(), 'string');
+  assert.equal(typeof new instance.Kernel(notesSchema(), 'client-e', 'whole').snapshot(), 'string');
 });
 
 test('control: the refusal stands in for the browser, so a synchronous instantiation fails under it', async () => {
@@ -227,7 +227,7 @@ test('control: the refusal stands in for the browser, so a synchronous instantia
 });
 
 test('control: the module-level kernel keeps working beside the instances', () => {
-  assert.equal(typeof new Kernel(notesSchema(), 'client-d').snapshot(), 'string');
+  assert.equal(typeof new Kernel(notesSchema(), 'client-d', 'whole').snapshot(), 'string');
 });
 
 test('control: an instance still referenced keeps its memory through the same collections', async () => {
@@ -286,7 +286,7 @@ const foldedProgram = (outs) => {
 const failedMessage = (outs) => outs.find((out) => out.kind === 'failed')?.message;
 
 test('a framed blob is stored and rendered by its marker, and released once replaced (EXEC-DIST-16b)', () => {
-  const kernel = new Kernel(utf8.encode(blobViewer), 'c');
+  const kernel = new Kernel(utf8.encode(blobViewer), 'c', 'whole');
   const held = new Map();
   assert.deepEqual(foldedProgram(guestLoad(kernel, held, { $blob: 5 }, '[5]')), { $blob: 5 });
   assert.deepEqual(JSON.parse(kernel.blobsReleased()), []);
@@ -296,7 +296,7 @@ test('a framed blob is stored and rendered by its marker, and released once repl
 });
 
 test('control: a framed answer with no blobs handed reads the program inline', () => {
-  const kernel = new Kernel(utf8.encode(blobViewer), 'c');
+  const kernel = new Kernel(utf8.encode(blobViewer), 'c', 'whole');
   const program = { name: 'crm', orbitals: [] };
   assert.deepEqual(foldedProgram(guestLoad(kernel, new Map(), program)), program);
 });

@@ -174,27 +174,39 @@ impl KernelApi {
 
     /// Boots a kernel from the whole program, which this module holds from now on so a later open can name it by its hash.
     pub fn new(resolved_schema_json: &str, client_id: &str) -> Result<Self, ApiError> {
+        Self::with_halves(resolved_schema_json, client_id, "whole")
+    }
+
+    /// [`Self::new`] on a host that states the program's halves, `"whole"` or `"split"` (EXEC-TICK-3).
+    pub fn with_halves(resolved_schema_json: &str, client_id: &str, halves: &str) -> Result<Self, ApiError> {
+        let halves = halves_named(halves)?;
         let schema: OrbitalSchema =
             parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
         let schema = std::sync::Arc::new(schema);
         held_programs().hold_unhashed(std::sync::Arc::clone(&schema));
-        Self::boot(schema, client_id)
+        Self::boot(schema, client_id, halves)
     }
 
     /// Boots a kernel from a program this module already holds, named by its hash (`program_digest`); `None` for a hash
     /// it does not hold, and the host opens again with the whole program (G-ORBITAL-CORE-083).
     pub fn new_held(digest: &str, client_id: &str) -> Result<Option<Self>, ApiError> {
+        Self::new_held_with_halves(digest, client_id, "whole")
+    }
+
+    /// [`Self::new_held`] on a host that states the program's halves (EXEC-TICK-3).
+    pub fn new_held_with_halves(digest: &str, client_id: &str, halves: &str) -> Result<Option<Self>, ApiError> {
+        let halves = halves_named(halves)?;
         let digest = ProgramDigest::from_hex(digest).ok_or_else(|| ApiError::Marshal(format!("program-digest: `{digest}` is not a program hash")))?;
         let schema = match ProgramRef::Held(digest).resolve(held_programs()) {
             Ok(schema) => schema,
             Err(ProgramRefError::NotHeld(_)) => return Ok(None),
             Err(error @ ProgramRefError::Unhashable(_)) => return Err(ApiError::Marshal(error.to_string())),
         };
-        Self::boot(schema, client_id).map(Some)
+        Self::boot(schema, client_id, halves).map(Some)
     }
 
-    fn boot(program: std::sync::Arc<OrbitalSchema>, client_id: &str) -> Result<Self, ApiError> {
-        let port = orbital_core::client::ClientPort::new((*program).clone(), client_id)?;
+    fn boot(program: std::sync::Arc<OrbitalSchema>, client_id: &str, halves: orbital_core::runtime::config::ProgramHalves) -> Result<Self, ApiError> {
+        let port = orbital_core::client::ClientPort::reading_lazy((*program).clone(), client_id, None, halves)?;
         let trace = std::sync::Arc::new(orbital_core::runtime::dispatch_trace::TraceFeed::default());
         port.kernel().embedded().kernel().set_dispatch_observer(Some(std::sync::Arc::new(trace.observer())));
         Ok(Self {
@@ -697,6 +709,15 @@ impl KernelApi {
     }
 }
 
+/// A host's statement of the program's halves as it crosses the boundary (EXEC-TICK-3).
+fn halves_named(halves: &str) -> Result<orbital_core::runtime::config::ProgramHalves, ApiError> {
+    match halves {
+        "whole" => Ok(orbital_core::runtime::config::ProgramHalves::Whole),
+        "split" => Ok(orbital_core::runtime::config::ProgramHalves::Split),
+        other => Err(ApiError::Marshal(format!("halves: `{other}` is not \"whole\" or \"split\""))),
+    }
+}
+
 /// The server role: dispatches that stop at their I/O and go on when the host has answered.
 pub struct ServerApi {
     embedded: EmbeddedServer,
@@ -720,6 +741,22 @@ struct LiveRanWire {
 impl ServerApi {
     pub fn new(resolved_schema_json: &str) -> Result<Self, ApiError> {
         Self::with_lazy_source(resolved_schema_json, None)
+    }
+
+    /// [`Self::new`] on a host that states the program's halves, `"whole"` or `"split"` (EXEC-TICK-3).
+    pub fn with_halves(resolved_schema_json: &str, halves: &str) -> Result<Self, ApiError> {
+        Self::with_halves_lazy(resolved_schema_json, halves, None)
+    }
+
+    /// [`Self::with_halves`], with the source the kernel loads lazy orbitals through (EXEC-LOAD-2).
+    pub fn with_halves_lazy(
+        resolved_schema_json: &str,
+        halves: &str,
+        lazy: Option<std::sync::Arc<dyn orbital_core::runtime::LazySource>>,
+    ) -> Result<Self, ApiError> {
+        let halves = halves_named(halves)?;
+        let schema: OrbitalSchema = parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
+        Ok(Self { embedded: EmbeddedServer::with_halves(schema, halves, lazy)?, last_error: Mutex::new(String::new()) })
     }
 
     /// [`Self::new`] with the source the kernel loads the program's lazy orbitals through (EXEC-LOAD-2).

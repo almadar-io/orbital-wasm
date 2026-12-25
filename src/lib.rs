@@ -157,16 +157,16 @@ async fn drain_client_gpu(
 #[wasm_bindgen]
 impl Kernel {
     #[wasm_bindgen(constructor)]
-    pub fn new(resolved_schema_json: &[u8], client_id: &str) -> Result<Kernel, JsError> {
+    pub fn new(resolved_schema_json: &[u8], client_id: &str, halves: &str) -> Result<Kernel, JsError> {
         let resolved_schema_json = std::str::from_utf8(resolved_schema_json).map_err(|e| js(format!("resolved_schema_json: {e}")))?;
-        Self::booted(KernelApi::new(resolved_schema_json, client_id))
+        Self::booted(KernelApi::with_halves(resolved_schema_json, client_id, halves))
     }
 
     /// A kernel for a program this module already holds, named by its hash (`programDigest`). `undefined` for a hash it
     /// does not hold: open again with the whole program.
     #[wasm_bindgen(js_name = fromHeld)]
-    pub fn from_held(digest: &str, client_id: &str) -> Result<Option<Kernel>, JsError> {
-        let held = KernelApi::new_held(digest, client_id).map_err(js)?;
+    pub fn from_held(digest: &str, client_id: &str, halves: &str) -> Result<Option<Kernel>, JsError> {
+        let held = KernelApi::new_held_with_halves(digest, client_id, halves).map_err(js)?;
         held.map(|api| Self::booted(Ok(api))).transpose()
     }
 
@@ -681,8 +681,8 @@ fn flight_id(flight: f64) -> Result<u64, JsError> {
 #[wasm_bindgen]
 impl Server {
     #[wasm_bindgen(constructor)]
-    pub fn new(resolved_schema_json: &str) -> Result<Server, JsError> {
-        ServerApi::new(resolved_schema_json)
+    pub fn new(resolved_schema_json: &str, halves: &str) -> Result<Server, JsError> {
+        ServerApi::with_halves(resolved_schema_json, halves)
             .map(|api| Server::of(api, None))
             .map_err(js)
     }

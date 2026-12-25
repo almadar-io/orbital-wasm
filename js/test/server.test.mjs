@@ -40,7 +40,7 @@ async function drive(server, orbital, request, rows, refuse = false) {
 }
 
 test('a dispatch runs to its response through the host answers', async () => {
-  const server = new Server(schema);
+  const server = new Server(schema, 'whole');
   const rows = [];
   const response = await drive(server, 'Main', { event: 'SAVE', targetTrait: 'Draft' }, rows);
   assert.equal(response.states.Draft, 'saved');
@@ -50,7 +50,7 @@ test('a dispatch runs to its response through the host answers', async () => {
 });
 
 test('control: a refused write takes the declared failure path', async () => {
-  const server = new Server(schema);
+  const server = new Server(schema, 'whole');
   const rows = [];
   const response = await drive(server, 'Main', { event: 'SAVE', targetTrait: 'Draft' }, rows, true);
   assert.equal(response.states.Draft, 'failed');
@@ -59,7 +59,7 @@ test('control: a refused write takes the declared failure path', async () => {
 });
 
 test('two servers interleave their awaits without crossing', async () => {
-  const [a, b] = [new Server(schema), new Server(schema)];
+  const [a, b] = [new Server(schema, 'whole'), new Server(schema, 'whole')];
   const request = { event: 'SAVE', targetTrait: 'Draft' };
   const [ra, rb] = await Promise.all([
     drive(a, 'Main', request, []),
@@ -70,12 +70,12 @@ test('two servers interleave their awaits without crossing', async () => {
 });
 
 test('errors throw and are the last error; flights are validated', () => {
-  const server = new Server(schema);
+  const server = new Server(schema, 'whole');
   assert.throws(() => server.start('Nowhere', '{"event":"SAVE"}'), /Orbital not found/);
   assert.match(server.lastError(), /Orbital not found/);
   assert.throws(() => server.resume(0.5, '[]'), /not a flight id/);
   assert.throws(() => server.resume(7, '[]'), /flight 7/);
-  assert.throws(() => new Server('{"name":"Empty","orbitals":[]}'), /no orbitals/);
+  assert.throws(() => new Server('{"name":"Empty","orbitals":[]}', 'whole'), /no orbitals/);
   const started = JSON.parse(server.start('Main', '{"event":"SAVE","targetTrait":"Draft"}'));
   assert.equal(server.inFlight(), 1);
   assert.equal(server.abandon(started.flight), true);
@@ -87,7 +87,7 @@ const tickSchema = fixture('ticks');
 const tick = { event: '$TICK_beat', runTick: { trait: 'Scoped', tick: 'beat' }, targetTrait: 'Scoped', entityId: 'c1' };
 
 test('a tick fires only while a client holds its trait, and the ledger is driven by JSON', async () => {
-  const server = new Server(tickSchema);
+  const server = new Server(tickSchema, 'whole');
   const rows = [];
   const paused = await drive(server, 'Board', tick, rows);
   assert.deepEqual(paused.emittedEvents, []);
@@ -103,7 +103,7 @@ test('a tick fires only while a client holds its trait, and the ledger is driven
 });
 
 test('fired ticks are grouped by their declaring orbital (EXEC-TICK-6)', async () => {
-  const server = new Server(tickSchema);
+  const server = new Server(tickSchema, 'whole');
   server.mountClient('tab-1', 'Board', '["Scoped"]');
   assert.deepEqual(JSON.parse(server.wake(0)).ticks, {});
   assert.deepEqual(JSON.parse(server.wake(10)).ticks, { Board: [{ trait: 'Scoped', tick: 'beat' }] });
@@ -111,12 +111,12 @@ test('fired ticks are grouped by their declaring orbital (EXEC-TICK-6)', async (
 });
 
 test('a stateful server refuses carried circuit state outside a delegated leg, and an undeclared locale', async () => {
-  const server = new Server(tickSchema);
+  const server = new Server(tickSchema, 'whole');
   server.setStateful(true);
   const carried = JSON.parse(server.start('Board', JSON.stringify({ event: 'GO', traits: [{ trait: 'Scoped', from: 'idle' }] })));
   assert.equal(carried.response.success, false);
   assert.equal(carried.response.rejections[0].code, 'client-circuit-state-refused');
-  const declared = new Server(JSON.stringify({ ...JSON.parse(tickSchema), locales: ['en', 'ar'] }));
+  const declared = new Server(JSON.stringify({ ...JSON.parse(tickSchema), locales: ['en', 'ar'] }), 'whole');
   assert.throws(
     () => declared.start('Board', JSON.stringify({ event: 'GO', targetTrait: 'Scoped', locale: 'fr' })),
     (error) => error.code === 'LOCALE_NOT_DECLARED' && error.status === 400,
@@ -124,7 +124,7 @@ test('a stateful server refuses carried circuit state outside a delegated leg, a
 });
 
 test('a client live stream reads the kernel-numbered frames, and a reopen naming the last applied frame gets what came after it', () => {
-  const server = new Server(schema);
+  const server = new Server(schema, 'whole');
   const session = server.openSessionStream('tab-1');
   const item = (event, client) => server.liveMessageItem('Draft', event, '{}', client);
   const first = server.openLiveStream('tab-1');
@@ -144,7 +144,7 @@ test('a client live stream reads the kernel-numbered frames, and a reopen naming
 });
 
 test('the messages the program carries are picked by the request locale', async () => {
-  const server = new Server(JSON.stringify({ ...JSON.parse(tickSchema), locales: ['en', 'ar'], messages: { en: { k: 'Hello' }, ar: { k: 'مرحبا' } } }));
+  const server = new Server(JSON.stringify({ ...JSON.parse(tickSchema), locales: ['en', 'ar'], messages: { en: { k: 'Hello' }, ar: { k: 'مرحبا' } } }), 'whole');
   server.mountClient('tab-1', 'Board', '["Scoped"]');
   const ar = await drive(server, 'Board', { ...tick, locale: 'ar' }, []);
   assert.match(JSON.stringify(ar.clientEffectsByTrait), /مرحبا/);
