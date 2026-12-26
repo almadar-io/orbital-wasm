@@ -764,6 +764,11 @@ impl ServerApi {
         Ok(Self { embedded: EmbeddedServer::with_clock(schema, clock)?, last_error: Mutex::new(String::new()) })
     }
 
+    /// Load the lazy `file` the host read into this server, so the requests for its traits run here (EXEC-LOAD-2).
+    pub fn load_lazy_file(&self, file: &str, resolved_schema_json: &str) -> Result<(), String> {
+        self.record(parse_program(resolved_schema_json, "lazy schema").and_then(|schema| self.embedded.load_lazy_file(file, schema)))
+    }
+
     /// Follow a free-running schedule that records every mailbox turn; [`Self::recorded_schedule`] reads it. Native
     /// kernels also run their mailboxes on the schedule's one-slot scheduler; wasm32 has none, so it only records.
     pub fn record_schedule(&self) {
