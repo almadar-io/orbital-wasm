@@ -85,7 +85,7 @@ fn run_script(script: &Value) -> Vec<Value> {
             .join(format!("{}.json", script["schema"].as_str().unwrap())),
     )
     .unwrap();
-    let kernel = KernelApi::new(&schema, script["clientId"].as_str().unwrap()).unwrap();
+    let kernel = KernelApi::with_halves(&schema, script["clientId"].as_str().unwrap(), "split").unwrap();
     let mut held = std::collections::BTreeMap::new();
     script["steps"]
         .as_array()
@@ -1355,7 +1355,7 @@ fn measure_json_against_cbor_on_the_session_wire() {
     for path in scripts {
         let script = read_json(&path);
         let schema = std::fs::read_to_string(embed_dir().join("resolved").join(format!("{}.json", script["schema"].as_str().unwrap()))).unwrap();
-        let kernel = KernelApi::new(&schema, script["clientId"].as_str().unwrap()).unwrap();
+        let kernel = KernelApi::with_halves(&schema, script["clientId"].as_str().unwrap(), "split").unwrap();
         for s in script["steps"].as_array().unwrap() {
             let answer = step(&kernel, s);
             if matches!(s["op"].as_str().unwrap(), "dispatch" | "apply" | "frame" | "snapshot") && !answer.is_null() {
@@ -1600,7 +1600,7 @@ fn first_dispatch_of(script: &Value) -> &Value {
 fn a_dispatch_reports_its_kernel_run_and_its_encode_apart_with_the_answers_size() {
     let script = read_json(&embed_dir().join("scripts/basic-entity.json"));
     let schema = std::fs::read_to_string(embed_dir().join("resolved").join(format!("{}.json", script["schema"].as_str().unwrap()))).unwrap();
-    let kernel = KernelApi::new(&schema, script["clientId"].as_str().unwrap()).unwrap();
+    let kernel = KernelApi::with_halves(&schema, script["clientId"].as_str().unwrap(), "split").unwrap();
     kernel.set_cost_meter(Some(std::sync::Arc::new(Ticking(std::sync::atomic::AtomicU64::new(0)))));
     assert_eq!(kernel.dispatch_stages(), None, "edge: nothing is reported before a dispatch");
     let d = first_dispatch_of(&script);
@@ -1618,7 +1618,7 @@ fn a_dispatch_reports_its_kernel_run_and_its_encode_apart_with_the_answers_size(
 fn control_a_kernel_without_a_meter_reports_no_stages() {
     let script = read_json(&embed_dir().join("scripts/basic-entity.json"));
     let schema = std::fs::read_to_string(embed_dir().join("resolved").join(format!("{}.json", script["schema"].as_str().unwrap()))).unwrap();
-    let kernel = KernelApi::new(&schema, script["clientId"].as_str().unwrap()).unwrap();
+    let kernel = KernelApi::with_halves(&schema, script["clientId"].as_str().unwrap(), "split").unwrap();
     let d = first_dispatch_of(&script);
     let payload = d.get("payload").map(Value::to_string);
     let _ = kernel.dispatch(d["trait"].as_str().unwrap(), d.get("entityId").and_then(Value::as_str), d["event"].as_str().unwrap(), payload.as_deref());
