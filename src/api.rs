@@ -307,7 +307,7 @@ impl KernelApi {
                 }
                 _ => HashSet::new(),
             };
-            self.json(&self.embedded().apply_server_response_since(&response, &already)?)
+            self.json(&self.embedded().apply_server_response_since(&response, &already, None)?)
         })())
     }
 
