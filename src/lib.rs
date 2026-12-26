@@ -535,6 +535,12 @@ impl Kernel {
         self.api.leave().map_err(js)
     }
 
+    /// The host's statement, made when it creates this kernel, that it opened a `"store"` kernel over the browser's rows.
+    #[wasm_bindgen(js_name = stateBrowserStore)]
+    pub fn state_browser_store(&self) {
+        self.api.state_browser_store();
+    }
+
     /// The page's locale `i18n/t` paints in when a dispatch names none; the program carries its own messages.
     #[wasm_bindgen(js_name = setViewerLocale)]
     pub fn set_viewer_locale(&self, locale: Option<String>) -> Result<(), JsError> {

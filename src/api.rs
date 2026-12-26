@@ -599,6 +599,11 @@ impl KernelApi {
         self.record(self.json(&self.embedded().leave()))
     }
 
+    /// The host states that it opened a `"store"` kernel for this client ([`EmbeddedKernel::state_browser_store`]).
+    pub fn state_browser_store(&self) {
+        self.embedded().state_browser_store();
+    }
+
     /// The page's locale `i18n/t` paints in when a dispatch names none (`None`: the program's first declared).
     pub fn set_viewer_locale(&self, locale: Option<String>) -> Result<(), String> {
         self.record(self.embedded().set_viewer_locale(locale).map_err(|e| e.to_string()))
@@ -681,6 +686,14 @@ fn halves_named(halves: &str) -> Result<orbital_core::runtime::config::ProgramHa
     }
 }
 
+/// [`halves_named`] for a server-role kernel, which may also be the one that keeps the browser's rows (`"store"`).
+fn server_halves_named(halves: &str) -> Result<orbital_core::runtime::config::ProgramHalves, ApiError> {
+    if halves == "store" {
+        return Ok(orbital_core::runtime::config::ProgramHalves::Store);
+    }
+    halves_named(halves)
+}
+
 /// The server role: dispatches that stop at their I/O and go on when the host has answered.
 pub struct ServerApi {
     embedded: EmbeddedServer,
@@ -717,7 +730,7 @@ impl ServerApi {
         halves: &str,
         lazy: Option<std::sync::Arc<dyn orbital_core::runtime::LazySource>>,
     ) -> Result<Self, ApiError> {
-        let halves = halves_named(halves)?;
+        let halves = server_halves_named(halves)?;
         let schema: OrbitalSchema = parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
         Ok(Self { embedded: EmbeddedServer::with_halves(schema, halves, lazy)?, last_error: Mutex::new(String::new()) })
     }
