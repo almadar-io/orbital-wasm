@@ -1365,6 +1365,11 @@ pub fn form_outcomes(rules_json: &str, values_json: &str) -> Result<String, Stri
     orbital_core::embed::eval_wire::form_outcomes_json(rules_json, values_json)
 }
 
+/// A `renderItem` lambda's body for one row, as JSON.
+pub fn row_template(lambda_json: &str, row_json: &str, index: u32) -> Result<String, String> {
+    orbital_core::embed::eval_wire::row_template::row_template_json(lambda_json, row_json, index)
+}
+
 /// Whether each row action is drawn for a row (`boolean[]` as JSON).
 pub fn row_actions_shown(actions_json: &str, row_json: &str, bindings_json: &str) -> Result<String, String> {
     orbital_core::embed::eval_wire::row_actions::row_actions_shown_json(actions_json, row_json, bindings_json)

@@ -1378,6 +1378,12 @@ pub fn form_outcomes(rules_json: &str, values_json: &str) -> Result<String, JsEr
     api::form_outcomes(rules_json, values_json).map_err(js)
 }
 
+/// A `renderItem` lambda's body for one row, by the kernel.
+#[wasm_bindgen(js_name = rowTemplate)]
+pub fn row_template(lambda_json: &str, row_json: &str, index: u32) -> Result<String, JsError> {
+    api::row_template(lambda_json, row_json, index).map_err(js)
+}
+
 /// Whether each row action is drawn for a row, by the kernel (`boolean[]` as JSON).
 #[wasm_bindgen(js_name = rowActionsShown)]
 pub fn row_actions_shown(actions_json: &str, row_json: &str, bindings_json: &str) -> Result<String, JsError> {

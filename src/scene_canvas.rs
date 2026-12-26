@@ -87,6 +87,12 @@ impl SceneCanvas {
         self.inner.frame(now_ms, epoch_ms)
     }
 
+    /// When the page must call `frame` again with nothing written: 0 the next animation frame, more after that
+    /// many ms, `undefined` not until a write.
+    pub fn again(&mut self) -> Option<f64> {
+        self.inner.again()
+    }
+
     pub fn render(&mut self) -> Result<(), JsError> {
         self.inner.render().map_err(|e| JsError::new(&e))
     }

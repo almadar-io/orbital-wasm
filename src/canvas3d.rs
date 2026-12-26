@@ -61,6 +61,12 @@ impl Canvas3D {
         self.inner.frame(now_ms, epoch_ms).map_err(|e| JsError::new(&e))
     }
 
+    /// 0 while the page must call `frame` again with nothing written (just rendered, or an asset on its way), else
+    /// `undefined`.
+    pub fn again(&mut self) -> Option<f64> {
+        self.inner.again()
+    }
+
     #[wasm_bindgen(js_name = pointerDown)]
     pub fn pointer_down(&mut self, id: i32, x: f32, y: f32, button_code: u16, touch: bool) {
         self.inner.pointer_down(id, x, y, button(button_code), touch);
