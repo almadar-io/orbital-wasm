@@ -86,6 +86,17 @@ fn refusal_js(refusal: orbital_core::embed::ServerRefusal) -> JsValue {
     error.into()
 }
 
+/// [`api::OpenedProgram`] as a JS host holds it; `free()` lets go of the program.
+#[wasm_bindgen]
+pub struct OpenedProgram(api::OpenedProgram);
+
+#[wasm_bindgen]
+impl OpenedProgram {
+    pub fn boot(&self, client_id: &str, halves: &str) -> Result<Kernel, JsError> {
+        Kernel::booted(self.0.boot(client_id, halves))
+    }
+}
+
 #[wasm_bindgen]
 pub struct Kernel {
     api: std::rc::Rc<KernelApi>,
@@ -162,30 +173,10 @@ impl Kernel {
         Self::booted(KernelApi::with_halves(resolved_schema_json, client_id, halves))
     }
 
-    /// A kernel for a program this module already holds, named by its hash (`programDigest`). `undefined` for a hash it
-    /// does not hold: open again with the whole program.
-    #[wasm_bindgen(js_name = fromHeld)]
-    pub fn from_held(digest: &str, client_id: &str, halves: &str) -> Result<Option<Kernel>, JsError> {
-        let held = KernelApi::new_held_with_halves(digest, client_id, halves).map_err(js)?;
-        held.map(|api| Self::booted(Ok(api))).transpose()
-    }
-
-    /// The hash of a program document, to send in place of the program once `holdsProgram` answers true.
-    #[wasm_bindgen(js_name = programDigest)]
-    pub fn program_digest(resolved_schema_json: &[u8]) -> Result<String, JsError> {
-        let json = std::str::from_utf8(resolved_schema_json).map_err(|e| js(format!("resolved_schema_json: {e}")))?;
-        api::program_digest(json).map_err(js)
-    }
-
-    /// The hash of the program this kernel runs, so the host records what it opened without hashing the bytes again.
-    #[wasm_bindgen(js_name = openedDigest)]
-    pub fn opened_digest(&self) -> Result<String, JsError> {
-        self.api.program_digest().map_err(js)
-    }
-
-    #[wasm_bindgen(js_name = holdsProgram)]
-    pub fn holds_program(digest: &str) -> bool {
-        api::holds_program(digest)
+    /// The program this kernel opened, which boots another kernel of this module without parsing it again.
+    #[wasm_bindgen(js_name = openedProgram)]
+    pub fn opened_program(&self) -> OpenedProgram {
+        OpenedProgram(self.api.opened_program())
     }
 
     /// Post one `ClientIn` (JSON) into the client port; answers the input's number, which every `ClientOut` it causes carries.

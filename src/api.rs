@@ -9,7 +9,6 @@ use orbital_core::embed::{
 use orbital_core::runtime::kernel::request::RequestCaller;
 use orbital_core::runtime::kernel::EntryError;
 use orbital_core::{EventResponse, OrbitalSchema, Value};
-use orbital_core::program_ref::{HeldPrograms, ProgramDigest, ProgramRef, ProgramRefError};
 use orbital_canvas::canvas_wire::{
     AffineAnswer, PointAnswer, SkinnedVertices, TriangleAffine, VertexBoundsAnswer, WorldMatrices,
 };
@@ -47,8 +46,8 @@ pub struct KernelApi {
     blobs: Mutex<orbital_core::blobs::Blobs>,
     /// What the host declared in its `/register` answer; stateless until it has.
     topology: Mutex<orbital_core::client::bridge::HostTopology>,
-    /// The program this kernel runs, as the module's table holds it: while any kernel holds it, the table keeps it.
-    program: Option<std::sync::Arc<OrbitalSchema>>,
+    /// The program this kernel booted from, shared with every [`OpenedProgram`] taken from it.
+    program: std::sync::Arc<OrbitalSchema>,
     /// The last dispatch's stages, kept only while the kernel has a cost meter.
     stages: Mutex<Option<DispatchStages>>,
     /// The last port run's span, waiting for the `take` that encodes what it painted.
@@ -68,14 +67,6 @@ pub struct DispatchStages {
     pub read_ns: u64,
 }
 
-impl Drop for KernelApi {
-    /// The table lets go of a program no kernel runs any more (G-ORBITAL-CORE-377).
-    fn drop(&mut self) {
-        self.program = None;
-        held_programs().release_unrun();
-    }
-}
-
 fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
     orbital_core::js_readable::to_js_readable_json(value)
 }
@@ -84,21 +75,14 @@ fn parse<T: serde::de::DeserializeOwned>(json: &str, what: &str) -> Result<T, St
     serde_json::from_str(json).map_err(|e| format!("parse {what}: {e}"))
 }
 
-/// The programs this module holds, by content hash: one table for every kernel opened in it.
-fn held_programs() -> &'static HeldPrograms {
-    static HELD: std::sync::OnceLock<HeldPrograms> = std::sync::OnceLock::new();
-    HELD.get_or_init(HeldPrograms::default)
-}
+/// A program a kernel of this module opened: another kernel boots from it without its text being parsed again.
+pub struct OpenedProgram(std::sync::Arc<OrbitalSchema>);
 
-/// The content hash of a program document, as the text a host sends in place of the program once this module holds it.
-pub fn program_digest(resolved_schema_json: &str) -> Result<String, String> {
-    let schema = parse_program(resolved_schema_json, "resolved schema")?;
-    ProgramDigest::of(&schema).map(|d| d.to_hex()).map_err(|e| e.to_string())
-}
-
-/// Whether this module holds the program with this hash.
-pub fn holds_program(digest: &str) -> bool {
-    ProgramDigest::from_hex(digest).is_some_and(|d| held_programs().get(&d).is_some())
+impl OpenedProgram {
+    /// Boots a kernel on this program, on a host that states the program's halves (EXEC-TICK-3).
+    pub fn boot(&self, client_id: &str, halves: &str) -> Result<KernelApi, ApiError> {
+        KernelApi::boot(std::sync::Arc::clone(&self.0), client_id, halves_named(halves)?)
+    }
 }
 
 /// A program document: its repeated parts may be written once (`$def`, `json_value::program_from_json`).
@@ -166,13 +150,12 @@ impl KernelApi {
         serde_json::Value::from(released).to_string()
     }
 
-    /// The content hash of the program this kernel runs: the name a later open sends in place of the program.
-    pub fn program_digest(&self) -> Result<String, String> {
-        let program = self.program.as_ref().ok_or_else(|| "program-released: this kernel no longer holds its program".to_string())?;
-        ProgramDigest::of(program).map(|d| d.to_hex()).map_err(|e| e.to_string())
+    /// The program this kernel booted from, for a later kernel on the same module.
+    pub fn opened_program(&self) -> OpenedProgram {
+        OpenedProgram(std::sync::Arc::clone(&self.program))
     }
 
-    /// Boots a kernel from the whole program, which this module holds from now on so a later open can name it by its hash.
+    /// Boots a kernel from the whole program.
     pub fn new(resolved_schema_json: &str, client_id: &str) -> Result<Self, ApiError> {
         Self::with_halves(resolved_schema_json, client_id, "whole")
     }
@@ -182,27 +165,7 @@ impl KernelApi {
         let halves = halves_named(halves)?;
         let schema: OrbitalSchema =
             parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
-        let schema = std::sync::Arc::new(schema);
-        held_programs().hold_unhashed(std::sync::Arc::clone(&schema));
-        Self::boot(schema, client_id, halves)
-    }
-
-    /// Boots a kernel from a program this module already holds, named by its hash (`program_digest`); `None` for a hash
-    /// it does not hold, and the host opens again with the whole program (G-ORBITAL-CORE-083).
-    pub fn new_held(digest: &str, client_id: &str) -> Result<Option<Self>, ApiError> {
-        Self::new_held_with_halves(digest, client_id, "whole")
-    }
-
-    /// [`Self::new_held`] on a host that states the program's halves (EXEC-TICK-3).
-    pub fn new_held_with_halves(digest: &str, client_id: &str, halves: &str) -> Result<Option<Self>, ApiError> {
-        let halves = halves_named(halves)?;
-        let digest = ProgramDigest::from_hex(digest).ok_or_else(|| ApiError::Marshal(format!("program-digest: `{digest}` is not a program hash")))?;
-        let schema = match ProgramRef::Held(digest).resolve(held_programs()) {
-            Ok(schema) => schema,
-            Err(ProgramRefError::NotHeld(_)) => return Ok(None),
-            Err(error @ ProgramRefError::Unhashable(_)) => return Err(ApiError::Marshal(error.to_string())),
-        };
-        Self::boot(schema, client_id, halves).map(Some)
+        Self::boot(std::sync::Arc::new(schema), client_id, halves)
     }
 
     fn boot(program: std::sync::Arc<OrbitalSchema>, client_id: &str, halves: orbital_core::runtime::config::ProgramHalves) -> Result<Self, ApiError> {
@@ -216,7 +179,7 @@ impl KernelApi {
             held: Mutex::new(orbital_core::held_values::HeldValues::new()),
             blobs: Mutex::new(orbital_core::blobs::Blobs::new()),
             topology: Mutex::new(Default::default()),
-            program: Some(program),
+            program,
             stages: Mutex::new(None),
             port_run_ns: Mutex::new(None),
             port_read_ns: Mutex::new(0),

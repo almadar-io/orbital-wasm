@@ -1332,65 +1332,15 @@ fn program_named(name: &str) -> String {
     program.to_string()
 }
 
-/// What a host sends to open `program`: its hash when the module holds it, else the program whole; a hash the module
-/// let go of since is answered by one more open with the whole program.
-fn opened(program: &str, sent: &mut Vec<&'static str>) -> Result<KernelApi, String> {
-    let digest = orbital_wasm::api::program_digest(program)?;
-    if orbital_wasm::api::holds_program(&digest) {
-        sent.push("held");
-        match KernelApi::new_held(&digest, "c") {
-            Ok(Some(kernel)) => return Ok(kernel),
-            Ok(None) => {}
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-    sent.push("whole");
-    KernelApi::new(program, "c").map_err(|e| e.to_string())
-}
-
 #[test]
-fn a_second_open_with_the_same_program_sends_its_hash_and_boots() {
-    let program = program_named("held-twice");
-    let mut sent = Vec::new();
-    let _running = opened(&program, &mut sent).unwrap();
-    opened(&program, &mut sent).unwrap();
-    assert_eq!(sent, ["whole", "held"]);
-}
-
-#[test]
-fn a_closed_kernels_program_is_let_go_so_its_next_open_sends_it_whole() {
-    let program = program_named("closed-then-reopened");
-    let mut sent = Vec::new();
-    drop(opened(&program, &mut sent).unwrap());
-    opened(&program, &mut sent).unwrap();
-    assert_eq!(sent, ["whole", "whole"], "G-ORBITAL-CORE-377: the module keeps a program only while a kernel runs it");
-}
-
-#[test]
-fn g_cross_1285_a_receiver_without_the_program_answers_none_and_the_whole_retry_boots() {
-    let program = program_named("never-opened");
-    let digest = orbital_wasm::api::program_digest(&program).unwrap();
-    assert!(KernelApi::new_held(&digest, "c").unwrap().is_none());
-    let _running = KernelApi::new(&program, "c").unwrap();
-    assert!(KernelApi::new_held(&digest, "c").unwrap().is_some(), "the whole open held it");
-    assert!(KernelApi::new_held("nothex", "c").is_err(), "control: text that is not a hash is refused");
-}
-
-#[test]
-fn a_kernel_reports_the_hash_of_the_program_it_opened() {
-    let program = program_named("reports-its-digest");
-    let running = KernelApi::new(&program, "c").unwrap();
-    assert_eq!(running.program_digest().unwrap(), orbital_wasm::api::program_digest(&program).unwrap());
-    let other = KernelApi::new(&program_named("reports-another-digest"), "c").unwrap();
-    assert_ne!(other.program_digest().unwrap(), running.program_digest().unwrap(), "control: another program has another hash");
-}
-
-#[test]
-fn control_a_changed_program_is_sent_whole() {
-    let mut sent = Vec::new();
-    opened(&program_named("changed-a"), &mut sent).unwrap();
-    opened(&program_named("changed-b"), &mut sent).unwrap();
-    assert_eq!(sent, ["whole", "whole"]);
+fn an_opened_program_boots_another_kernel_after_the_first_closed() {
+    let first = KernelApi::new(&program_named("opened-twice"), "c").unwrap();
+    let linked = first.registered_schema("opened-twice").unwrap();
+    let program = first.opened_program();
+    drop(first);
+    let second = program.boot("d", "whole").unwrap();
+    assert_eq!(second.registered_schema("opened-twice").unwrap(), linked);
+    assert!(program.boot("e", "neither").is_err(), "control: an unknown halves word is refused");
 }
 
 /// G-ORBITAL-CORE-083 codec measurement over the kernel-to-host wire of the scripted sessions (mount, events, ticks,
