@@ -102,8 +102,6 @@ pub struct Kernel {
     api: std::rc::Rc<KernelApi>,
     /// The GPU answerer the host installed and where each held ask's completion goes (`installGpu`).
     gpu: std::cell::RefCell<Option<(std::rc::Rc<orbital_canvas::GpuHost>, js_sys::Function)>>,
-    /// Whether a drain of the held `gpu/` asks is running.
-    draining: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl Kernel {
@@ -117,21 +115,16 @@ impl Kernel {
         .map(|api| Kernel {
             api: std::rc::Rc::new(api),
             gpu: std::cell::RefCell::new(None),
-            draining: std::rc::Rc::new(std::cell::Cell::new(false)),
         })
         .map_err(js)
     }
 
-    /// Start answering the held `gpu/` asks, one at a time in ask order, unless a drain is already running.
+    /// Start every held `gpu/` ask the kernel lets start now ([`start_client_gpu`]).
     fn pump(&self) {
         let Some((gpu, on_completion)) = self.gpu.borrow().clone() else {
             return;
         };
-        if self.draining.get() {
-            return;
-        }
-        self.draining.set(true);
-        wasm_bindgen_futures::spawn_local(drain_client_gpu(self.api.clone(), gpu, on_completion, self.draining.clone()));
+        start_client_gpu(&self.api, &gpu, &on_completion);
     }
 
     fn pumped<T>(&self, out: T) -> T {
@@ -140,29 +133,26 @@ impl Kernel {
     }
 }
 
-/// Answer the client kernel's held `gpu/` asks in ask order until none is left (EXEC-GPU-5). Each outcome's route event
-/// is handed to `on_completion` as `{ orbital?, traitName, entityId?, event, heldPayload }` for the host to dispatch with
-/// `dispatchHeld`, or `null` when the outcome takes no declared route.
-async fn drain_client_gpu(
-    api: std::rc::Rc<KernelApi>,
-    gpu: std::rc::Rc<orbital_canvas::GpuHost>,
-    on_completion: js_sys::Function,
-    draining: std::rc::Rc<std::cell::Cell<bool>>,
-) {
+/// Start the client kernel's `gpu/` asks, those it hands out, in the order it hands them out; it alone says which may
+/// overlap and which answers may go out (EXEC-GPU-1). Each outcome's route event is handed to `on_completion` as `{ orbital?, traitName, entityId?, event, heldPayload }` for the host to dispatch with
+/// `dispatchHeld`.
+fn start_client_gpu(api: &std::rc::Rc<KernelApi>, gpu: &std::rc::Rc<orbital_canvas::GpuHost>, on_completion: &js_sys::Function) {
     while let Some(ask) = api.embedded().take_gpu_ask() {
-        let outcome = gpu.answer_async(ask.op, &ask.args).await;
-        let done = api.embedded().gpu_completion(&ask, outcome);
-        let delivered = orbital_core::js_readable::to_js_readable_json(&done)
-            .map_err(|e| JsValue::from_str(&e))
-            .and_then(|json| on_completion.call1(&JsValue::NULL, &JsValue::from_str(&json)));
-        if let Err(error) = delivered {
-            if let Some(done) = &done {
-                api.embedded().drop_held_payload(done.held_payload);
+        let (api, gpu, on_completion) = (api.clone(), gpu.clone(), on_completion.clone());
+        wasm_bindgen_futures::spawn_local(async move {
+            let outcome = gpu.answer_async(ask.op, &ask.args).await;
+            for done in api.embedded().gpu_completions(&ask, outcome) {
+                let delivered = orbital_core::js_readable::to_js_readable_json(&done)
+                    .map_err(|e| JsValue::from_str(&e))
+                    .and_then(|json| on_completion.call1(&JsValue::NULL, &JsValue::from_str(&json)));
+                if let Err(error) = delivered {
+                    api.embedded().drop_held_payload(done.held_payload);
+                    console_error(&format!("{}: the completion could not be delivered: {error:?}", done.event));
+                }
             }
-            console_error(&format!("{}: the completion could not be delivered: {error:?}", ask.op.name()));
-        }
+            start_client_gpu(&api, &gpu, &on_completion);
+        });
     }
-    draining.set(false);
 }
 
 #[wasm_bindgen]
@@ -223,7 +213,7 @@ impl Kernel {
     }
 
     /// Install the GPU answerer: from now on every `gpu/` ask is held in the kernel and answered here in ask order, and
-    /// each outcome's route event is handed to `onCompletion` (see [`drain_client_gpu`]) for the host to dispatch with
+    /// each outcome's route event is handed to `onCompletion` (see [`start_client_gpu`]) for the host to dispatch with
     /// `dispatchHeld`, so no handle or byte crosses to JavaScript.
     #[wasm_bindgen(js_name = installGpu)]
     pub fn install_gpu(&self, gpu: &gpu::GpuHost, on_completion: js_sys::Function) {
