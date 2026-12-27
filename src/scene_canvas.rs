@@ -93,6 +93,17 @@ impl SceneCanvas {
         self.inner.again()
     }
 
+    /// Resolves when a picture that `render` held back may be drawn; `undefined` while none is, or when it was asked
+    /// for already.
+    #[wasm_bindgen(js_name = cardFree)]
+    pub fn card_free(&mut self) -> Option<js_sys::Promise> {
+        let free = self.inner.card_free()?;
+        Some(wasm_bindgen_futures::future_to_promise(async move {
+            free.await;
+            Ok(JsValue::UNDEFINED)
+        }))
+    }
+
     pub fn render(&mut self) -> Result<(), JsError> {
         self.inner.render().map_err(|e| JsError::new(&e))
     }
