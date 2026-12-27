@@ -653,6 +653,23 @@ impl BrowserWake {
     }
 }
 
+struct BrowserAnswer(js_sys::Function);
+
+// SAFETY: a wasm kernel runs on one thread; the answer never leaves it.
+unsafe impl Send for BrowserAnswer {}
+
+impl BrowserAnswer {
+    fn call(self, answer: Result<String, String>) {
+        let (answer, failure) = match answer {
+            Ok(answer) => (JsValue::from_str(&answer), JsValue::UNDEFINED),
+            Err(failure) => (JsValue::UNDEFINED, JsValue::from_str(&failure)),
+        };
+        if let Err(e) = self.0.call2(&JsValue::NULL, &answer, &failure) {
+            console_error(&format!("inboundHold's answer threw: {e:?}"));
+        }
+    }
+}
+
 fn flight_id(flight: f64) -> Result<u64, JsError> {
     if flight.is_finite()
         && flight >= 0.0
@@ -1053,13 +1070,15 @@ impl Server {
         self.api.drive_due(now_ms.max(0.0) as u64).map_err(js)
     }
 
+    /// `answered(answer, failure)` hears the delivery's answer, within this call or after a later wake.
     #[wasm_bindgen(js_name = inboundHold)]
-    pub fn inbound_hold(&self, hold_json: &str, now_ms: f64) -> Result<String, JsError> {
-        self.api.inbound_hold(hold_json, now_ms.max(0.0) as u64).map_err(js)
+    pub fn inbound_hold(&self, hold_json: &str, now_ms: f64, answered: js_sys::Function) -> Result<(), JsError> {
+        let heard = BrowserAnswer(answered);
+        self.api.inbound_hold(hold_json, now_ms.max(0.0) as u64, Box::new(move |answer| heard.call(answer))).map_err(js)
     }
 
     #[wasm_bindgen(js_name = inboundSettle)]
-    pub fn inbound_settle(&self, settle_json: &str, now_ms: f64) -> Result<String, JsError> {
+    pub fn inbound_settle(&self, settle_json: &str, now_ms: f64) -> Result<(), JsError> {
         self.api.inbound_settle(settle_json, now_ms.max(0.0) as u64).map_err(js)
     }
 

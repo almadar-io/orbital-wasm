@@ -169,7 +169,7 @@ impl KernelApi {
     }
 
     fn boot(program: std::sync::Arc<OrbitalSchema>, client_id: &str, halves: orbital_core::runtime::config::ProgramHalves) -> Result<Self, ApiError> {
-        let port = orbital_core::client::ClientPort::reading_lazy((*program).clone(), client_id, None, halves)?;
+        let port = orbital_core::client::ClientPort::reading_lazy((*program).clone(), client_id, None, halves, orbital_core::runtime::config::HostScheduler::CallingThread)?;
         let trace = std::sync::Arc::new(orbital_core::runtime::dispatch_trace::TraceFeed::default());
         port.kernel().embedded().kernel().set_dispatch_observer(Some(std::sync::Arc::new(trace.observer())));
         Ok(Self {
@@ -735,7 +735,7 @@ impl ServerApi {
     ) -> Result<Self, ApiError> {
         let halves = server_halves_named(halves)?;
         let schema: OrbitalSchema = parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
-        Ok(Self { embedded: EmbeddedServer::with_halves(schema, halves, lazy)?, last_error: Mutex::new(String::new()) })
+        Ok(Self { embedded: EmbeddedServer::with_halves(schema, halves, orbital_core::runtime::config::HostScheduler::CallingThread, lazy)?, last_error: Mutex::new(String::new()) })
     }
 
     /// [`Self::new`] with the source the kernel loads the program's lazy orbitals through (EXEC-LOAD-2).
@@ -746,7 +746,7 @@ impl ServerApi {
         let schema: OrbitalSchema =
             parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
         Ok(Self {
-            embedded: EmbeddedServer::with_lazy_source(schema, lazy)?,
+            embedded: EmbeddedServer::with_halves(schema, orbital_core::runtime::config::ProgramHalves::Whole, orbital_core::runtime::config::HostScheduler::CallingThread, lazy)?,
             last_error: Mutex::new(String::new()),
         })
     }
@@ -758,13 +758,13 @@ impl ServerApi {
     ) -> Result<Self, ApiError> {
         let schema: OrbitalSchema =
             parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
-        Ok(Self { embedded: EmbeddedServer::with_source(schema, source)?, last_error: Mutex::new(String::new()) })
+        Ok(Self { embedded: EmbeddedServer::with_source(schema, source, orbital_core::runtime::config::HostScheduler::CallingThread)?, last_error: Mutex::new(String::new()) })
     }
 
     /// [`Self::new`] whose dispatches stamp `@now` from `clock` instead of the wall clock.
     pub fn with_clock(resolved_schema_json: &str, clock: orbital_core::runtime::DispatchClock) -> Result<Self, ApiError> {
         let schema: OrbitalSchema = parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
-        Ok(Self { embedded: EmbeddedServer::with_clock(schema, clock)?, last_error: Mutex::new(String::new()) })
+        Ok(Self { embedded: EmbeddedServer::with_clock(schema, clock, orbital_core::runtime::config::HostScheduler::CallingThread)?, last_error: Mutex::new(String::new()) })
     }
 
     /// Load the lazy `file` the host read into this server, so the requests for its traits run here (EXEC-LOAD-2).
@@ -1150,13 +1150,14 @@ impl ServerApi {
         self.record(self.embedded.drive_due_json(now_ms))
     }
 
-    /// An inbound delivery the host evaluated (`EmbeddedServer::inbound_hold_json`): `{ answer }`, or `{ pending }` while the kernel keeps it open.
-    pub fn inbound_hold(&self, hold_json: &str, now_ms: u64) -> Result<String, String> {
-        self.record(self.embedded.inbound_hold_json(hold_json, now_ms))
+    /// An inbound delivery the host evaluated (`EmbeddedServer::inbound_hold_json`): `answered` hears its answer, now or
+    /// after a later wake.
+    pub fn inbound_hold(&self, hold_json: &str, now_ms: u64, answered: Box<dyn FnOnce(Result<String, String>) + Send>) -> Result<(), String> {
+        self.record(self.embedded.inbound_hold_json(hold_json, now_ms, answered))
     }
 
-    /// What a wake evaluated, added to the open inbound deliveries (`EmbeddedServer::inbound_settle_json`): the `[{ id, answer }]` it closed.
-    pub fn inbound_settle(&self, settle_json: &str, now_ms: u64) -> Result<String, String> {
+    /// What a wake evaluated, added to the open inbound deliveries (`EmbeddedServer::inbound_settle_json`).
+    pub fn inbound_settle(&self, settle_json: &str, now_ms: u64) -> Result<(), String> {
         self.record(self.embedded.inbound_settle_json(settle_json, now_ms))
     }
 

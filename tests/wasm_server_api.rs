@@ -727,35 +727,39 @@ fn lolo_source_is_lexed_and_localized_by_the_kernel() {
 #[test]
 fn the_kernel_keeps_a_hook_open_while_a_background_tick_runs_and_settles_it_when_the_answer_event_is_emitted() {
     let route = json!({ "name": "hook", "orbital": "Main", "trait": "Draft", "event": "SAVE", "answer": "HOOK_DONE" });
-    let hold = |api: &ServerApi, emitted: Value| -> Value {
-        serde_json::from_str(&api.inbound_hold(&json!({ "route": route, "emitted": emitted }).to_string(), 0).unwrap()).unwrap()
+    let heard = || std::sync::mpsc::channel::<Value>();
+    let hold = |api: &ServerApi, emitted: Value, told: std::sync::mpsc::Sender<Value>| {
+        let answered = Box::new(move |answer: Result<String, String>| drop(told.send(serde_json::from_str(&answer.unwrap()).unwrap())));
+        api.inbound_hold(&json!({ "route": route, "emitted": emitted }).to_string(), 0, answered).unwrap()
     };
-    let settle = |api: &ServerApi, emitted: Value| -> Value {
-        serde_json::from_str(&api.inbound_settle(&json!({ "emitted": emitted }).to_string(), 0).unwrap()).unwrap()
-    };
-    let failed = |api: &ServerApi, emitted: Value| -> Value {
-        serde_json::from_str(&api.inbound_settle(&json!({ "emitted": emitted, "failure": "tick broke" }).to_string(), 0).unwrap()).unwrap()
-    };
+    let settle = |api: &ServerApi, emitted: Value| api.inbound_settle(&json!({ "emitted": emitted }).to_string(), 0).unwrap();
+    let failed = |api: &ServerApi, emitted: Value| api.inbound_settle(&json!({ "emitted": emitted, "failure": "tick broke" }).to_string(), 0).unwrap();
     let mut program = boot_draft(schema());
     program["orbitals"][0]["traits"][0]["ticks"] = json!([{ "name": "poll", "interval": 1000, "runsInBackground": true, "appliesTo": ["saved"], "effects": [["set", "@entity.title", "polled"]] }]);
     let (response, api) = run_program(&program, &|data| json!({ "ok": data }), &|_| json!({"ok":null}));
     assert_eq!(response["states"]["Draft"], json!("saved"), "the hook's event leaves Draft in saved: {response:#}");
     api.drive_due(0).unwrap();
-    let held = hold(&api, json!([]));
-    let id = held["pending"].as_u64().unwrap_or_else(|| panic!("unanswered with a background tick in its state, the kernel keeps it open: {held}"));
-    assert_eq!(settle(&api, json!([])), json!([]), "a wake that emitted nothing leaves it open");
-    let settled = failed(&api, json!([{ "event": "HOOK_DONE", "payload": { "ok": true } }]));
-    assert_eq!(settled[0]["id"].as_u64(), Some(id), "the answer event closes the open delivery: {settled}");
-    assert!(!settled[0]["answer"].to_string().contains("tick broke"), "an answer wins over another tick's failure: {settled}");
-    let held = hold(&api, json!([]));
-    let unanswered = failed(&api, json!([]));
-    assert_eq!(unanswered[0]["id"], held["pending"], "a failed tick closes what nothing answered: {unanswered}");
-    assert!(unanswered[0]["answer"].to_string().contains("tick broke"), "with its reason: {unanswered}");
-    assert_eq!(settle(&api, json!([])), json!([]), "a settled delivery is gone");
-    assert!(hold(&api, json!([{ "event": "HOOK_DONE", "payload": { "ok": true } }])).get("answer").is_some(), "an answer already emitted is answered at once");
+    let (told, answer) = heard();
+    hold(&api, json!([]), told);
+    assert!(answer.try_recv().is_err(), "unanswered with a background tick in its state, the kernel keeps it open");
+    settle(&api, json!([]));
+    assert!(answer.try_recv().is_err(), "a wake that emitted nothing leaves it open");
+    failed(&api, json!([{ "event": "HOOK_DONE", "payload": { "ok": true } }]));
+    let settled = answer.try_recv().expect("the answer event closes the open delivery");
+    assert!(!settled.to_string().contains("tick broke"), "an answer wins over another tick's failure: {settled}");
+    let (told, answer) = heard();
+    hold(&api, json!([]), told);
+    failed(&api, json!([]));
+    let unanswered = answer.try_recv().expect("a failed tick closes what nothing answered");
+    assert!(unanswered.to_string().contains("tick broke"), "with its reason: {unanswered}");
+    let (told, answer) = heard();
+    hold(&api, json!([{ "event": "HOOK_DONE", "payload": { "ok": true } }]), told);
+    assert!(answer.try_recv().is_ok(), "an answer already emitted is answered at once");
     let (quiet, _) = stored(&schema());
     assert_eq!(progress(&quiet.start("Main", &save()).unwrap())["status"], "done");
-    assert!(hold(quiet.api(), json!([])).get("answer").is_some(), "control: no background tick, nothing to wait for");
+    let (told, answer) = heard();
+    hold(quiet.api(), json!([]), told);
+    assert!(answer.try_recv().is_ok(), "control: no background tick, nothing to wait for");
 }
 
 #[test]
