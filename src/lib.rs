@@ -299,6 +299,11 @@ impl Kernel {
         self.api.frames_since(since as u64).map_err(js)
     }
 
+    #[wasm_bindgen(js_name = frameAdmits)]
+    pub fn frame_admits(&self, painted_json: &str, delta_json: &str) -> Result<String, JsError> {
+        self.api.frame_admits(painted_json, delta_json).map_err(js)
+    }
+
     #[wasm_bindgen(js_name = framesResync)]
     pub fn frames_resync(&self) -> Result<Option<String>, JsError> {
         self.api.frames_resync().map_err(js)
@@ -1585,7 +1590,7 @@ impl MemoryStore {
         self.api.bind_collection(entity_type, collection);
     }
     #[wasm_bindgen]
-    pub fn clear(&self) {
-        self.api.clear();
+    pub fn clear(&self) -> Result<(), JsError> {
+        self.api.clear().map_err(js)
     }
 }

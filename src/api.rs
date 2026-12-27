@@ -386,6 +386,14 @@ impl KernelApi {
         self.record(self.json(&self.embedded().frames_since(since)?))
     }
 
+    /// What a painter of this kernel's frames does with a delta: `applied`, `stale` or `gap` (EXEC-DIST-7).
+    pub fn frame_admits(&self, painted_json: &str, delta_json: &str) -> Result<String, String> {
+        use orbital_core::runtime::kernel::client_fold::{paint_admits, Painted};
+        let painted: Painted = parse(painted_json, "painted_json")?;
+        let delta: orbital_core::effects::FrameDelta = parse(delta_json, "delta_json")?;
+        Ok(paint_admits(&painted, &delta).as_str().to_string())
+    }
+
     /// The resync this client owes now (a `FramesResync` as JSON), or `None`: asked after each `end_flight`.
     pub fn frames_resync(&self) -> Result<Option<String>, String> {
         self.record(self.embedded().frames_resync().map(|resync| self.json(&resync)).transpose())
@@ -1051,12 +1059,12 @@ impl ServerApi {
     pub fn end_keyed_ask(&self, site_json: &str, key: &str) -> Result<(), String> {
         self.record((|| {
             let site: orbital_core::embed::wire::CallSiteWire = parse(site_json, "site_json")?;
-            let session = site.asker.as_ref().and_then(|asker| asker.client_id.as_deref());
-            let row = site.entity_id.as_deref().unwrap_or(orbital_core::runtime::process_result::RUNTIME_SINGLETON);
+            let session = site.asker.as_ref().and_then(|asker| asker.client_id.clone());
+            let site = orbital_core::runtime::resumable::CallSite::from(site);
             self.embedded
                 .kernel()
-                .host_turn(session)
-                .end_keyed_ask(&site.trait_name, row, key)
+                .host_turn(session.as_deref())
+                .end_keyed_ask(&site.trait_name, &site.entity_id, key)
                 .map_err(|error| error.to_string())
         })())
     }
