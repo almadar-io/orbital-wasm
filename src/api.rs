@@ -501,6 +501,7 @@ impl KernelApi {
             orbital_core::alloc_meter::set_metering(true);
         }
         self.trace.set_cost(on);
+        orbital_canvas::pass_times::measure(if on { self.embedded().kernel().cost_meter() } else { None });
     }
 
     /// Record each dispatch's seeds as replay steps while on (EXEC-DIST-14).
@@ -511,7 +512,24 @@ impl KernelApi {
     /// The items recorded since the last take, each as `{ plain, costed?, steps? }`: the view a stream without cost
     /// reads, for a measured dispatch the view a cost stream reads, and the dispatch's replay steps for a steps stream.
     pub fn take_trace_views(&self) -> Result<String, String> {
-        self.trace.take_views_text().map_err(|e| format!("trace items: {e}"))
+        let mut text = self.trace.take_views_text().map_err(|e| format!("trace items: {e}"))?;
+        let taken = orbital_canvas::pass_times::take();
+        if let Some(notice) = taken.notice {
+            tracing::warn!("{notice}");
+        }
+        if taken.dropped > 0 {
+            tracing::warn!(dropped = taken.dropped, "graphics times nobody took in time were dropped");
+        }
+        for times in &taken.times {
+            let item = to_json(&serde_json::json!({ "graphics": { "type": "trace", "graphics": times } })).map_err(|e| format!("trace items: {e}"))?;
+            text.pop();
+            if text.len() > 1 {
+                text.push(',');
+            }
+            text.push_str(&item);
+            text.push(']');
+        }
+        Ok(text)
     }
 
     /// The host's cost meter for this kernel (EXEC-COST-1).
