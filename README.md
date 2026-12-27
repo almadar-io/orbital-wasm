@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/almadar-io/orbital-wasm/actions/workflows/ci.yml/badge.svg)](https://github.com/almadar-io/orbital-wasm/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@almadar/kernel)](https://www.npmjs.com/package/@almadar/kernel)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
 </div>
 
@@ -69,4 +69,4 @@ cd js && sh scripts/build.sh && npm test
 
 ## License
 
-[MIT](LICENSE).
+[Apache 2.0](LICENSE).
