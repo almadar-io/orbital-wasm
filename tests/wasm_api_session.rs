@@ -1959,6 +1959,16 @@ fn row_set_kernel(persistence: &str) -> KernelApi {
     KernelApi::new(&schema.to_string(), "resolve-rows").unwrap()
 }
 
+#[test]
+fn a_posted_message_nested_past_serde_jsons_default_depth_is_read() {
+    let kernel = row_set_kernel("runtime");
+    let payload = (0..200).fold(json!(1), |inner, _| json!({ "a": inner }));
+    let message = json!({ "kind": "dispatch", "trait": "Tickets", "event": "INIT", "payload": payload }).to_string();
+    kernel.post(&message).unwrap();
+    let error = kernel.post("{ not json").unwrap_err();
+    assert!(error.contains("client message"), "control: unreadable text is still refused: {error}");
+}
+
 fn ticket_reference() -> String {
     json!({ "entityType": "Ticket", "ids": ["t1"], "total": 1, "query": {} }).to_string()
 }

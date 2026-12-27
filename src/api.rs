@@ -72,7 +72,7 @@ fn to_json<T: Serialize>(value: &T) -> Result<String, String> {
 }
 
 fn parse<T: serde::de::DeserializeOwned>(json: &str, what: &str) -> Result<T, String> {
-    serde_json::from_str(json).map_err(|e| format!("parse {what}: {e}"))
+    orbital_core::json_value::from_json_str(json).map_err(|e| format!("parse {what}: {e}"))
 }
 
 /// A program a kernel of this module opened: another kernel boots from it without its text being parsed again.
@@ -86,7 +86,7 @@ impl OpenedProgram {
 }
 
 /// A program document: its repeated parts may be written once (`$def`, `json_value::program_from_json`).
-fn parse_program(json: &str, what: &str) -> Result<OrbitalSchema, String> {
+pub(crate) fn parse_program(json: &str, what: &str) -> Result<OrbitalSchema, String> {
     orbital_core::json_value::program_from_json(json.as_bytes()).map_err(|e| format!("parse {what}: {e}"))
 }
 
@@ -804,7 +804,7 @@ impl ServerApi {
 
     pub fn fork_program(&self, program_json: &str) -> Result<Self, ApiError> {
         let schema: OrbitalSchema = self
-            .record(parse(program_json, "program_json"))
+            .record(parse_program(program_json, "program_json"))
             .map_err(ApiError::Marshal)?;
         Ok(Self {
             embedded: self.record(self.embedded.fork_program(schema))?,
@@ -1243,7 +1243,7 @@ pub fn parse_event_request(payload_json: &str, options_json: &str) -> Result<Str
 
 /// Whether the Chrome match pattern `pattern` matches `url`.
 pub fn event_wires(schema_json: &str) -> Result<String, String> {
-    let mut schema: OrbitalSchema = parse(schema_json, "schema_json")?;
+    let mut schema = parse_program(schema_json, "schema_json")?;
     orbital_core::link::link(&mut schema).map_err(|e| e.to_string())?;
     to_json(&orbital_core::event_wires::event_wires(&schema).map_err(|e| e.to_string())?)
 }

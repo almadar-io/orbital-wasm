@@ -281,6 +281,14 @@ fn stored(program: &Value) -> (StoredServer, Arc<InMemoryEntityCache>) {
     (StoredServer::new(&program.to_string(), source, StoreCapabilities { query: None, write: None }).unwrap(), cache)
 }
 
+#[test]
+fn a_stored_server_reads_a_program_nested_past_serde_jsons_default_depth() {
+    let mut program = schema();
+    program["orbitals"][0]["traits"][0]["stateMachine"]["transitions"][0]["guard"] = (0..200).fold(json!(true), |guard, _| json!(["not", guard]));
+    ServerApi::new(&program.to_string()).expect("control: the server itself reads it");
+    stored(&program);
+}
+
 fn save() -> String {
     json!({ "event": "SAVE", "targetTrait": "Draft" }).to_string()
 }

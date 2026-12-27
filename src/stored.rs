@@ -1,12 +1,12 @@
 //! A server whose kernel answers its own row requests from a store the host gives it ([`ServerApi::with_source`]), so
 //! the host answers only the rest (http, `os/`, secrets, credentials, clock, random, services).
 
-use crate::api::{ApiError, ServerApi};
+use crate::api::{parse_program, ApiError, ServerApi};
 use orbital_core::embed::ServerRefusal;
 use orbital_core::runtime::entity_source::EntitySource;
 use orbital_core::runtime::kernel::EntryError;
 use orbital_core::runtime::row_query::{QueryCapabilities, WriteCapabilities};
-use orbital_core::{EntityRef, OrbitalSchema};
+use orbital_core::EntityRef;
 use std::sync::{Arc, Mutex};
 
 /// What the host's store honours, declared to the kernel for every inline entity of the program.
@@ -30,8 +30,7 @@ impl StoredServer {
         capabilities: StoreCapabilities,
     ) -> Result<Self, ApiError> {
         let api = ServerApi::with_source(resolved_schema_json, source)?;
-        let schema: OrbitalSchema = serde_json::from_str(resolved_schema_json)
-            .map_err(|e| ApiError::Marshal(format!("parse resolved schema: {e}")))?;
+        let schema = parse_program(resolved_schema_json, "resolved schema").map_err(ApiError::Marshal)?;
         let (query, write) = (
             json(&capabilities.query).map_err(ApiError::Marshal)?,
             json(&capabilities.write).map_err(ApiError::Marshal)?,
