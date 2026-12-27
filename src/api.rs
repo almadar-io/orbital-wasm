@@ -1025,6 +1025,17 @@ impl ServerApi {
         }))
     }
 
+    /// The requests a client opening `route_path` sends, as `[{ orbital, request }]` JSON.
+    pub fn route_requests(&self, route_path: &str) -> Result<String, String> {
+        #[derive(Serialize)]
+        struct RouteRequest {
+            orbital: String,
+            request: orbital_core::EventRequest,
+        }
+        let requests: Vec<RouteRequest> = self.embedded.route_requests(route_path).into_iter().map(|(orbital, request)| RouteRequest { orbital, request }).collect();
+        self.record(to_json(&requests))
+    }
+
     /// The request a deferred keyed ask's outcome starts (`CompletionWire` in), built by the kernel for the tab that
     /// asked (EXEC-QUEUE-10): `{ orbital, request }` or `null` when its call site routes nothing for it.
     pub fn completion_request(&self, completion_json: &str) -> Result<String, String> {
@@ -1336,6 +1347,54 @@ pub fn embedded_trait_refs(traits_json: &str) -> Result<String, String> {
 /// The names of the `os/` operations whose keyed call may defer its completion, as a JSON array.
 pub fn os_deferring_ops() -> Result<String, String> {
     orbital_core::embed::os_deferring_ops_json()
+}
+
+pub fn credential_reads(op: &str, args_json: &str, principal: Option<&str>) -> Result<String, String> {
+    use orbital_core::runtime::os::{credential_reads, OsOp};
+    let op = OsOp::from_name(op).ok_or_else(|| format!("credentialReads: {op} is no os/ operation"))?;
+    let args: Vec<Value> = orbital_core::json_value::from_json_str(args_json).map_err(|e| format!("credentialReads: {e}"))?;
+    #[derive(Serialize)]
+    #[serde(rename_all = "lowercase")]
+    enum Answer {
+        Ok(Vec<orbital_core::runtime::os::CredentialRead>),
+        Error(orbital_core::runtime::os::OsError),
+    }
+    to_json(&match credential_reads(op, &args, principal) {
+        Ok(reads) => Answer::Ok(reads),
+        Err(error) => Answer::Error(error),
+    })
+}
+
+/// One credential the host read for [`credential_reads`]; no `value`: it holds none.
+#[derive(serde::Deserialize)]
+struct HeldCredential {
+    name: String,
+    owner: Option<String>,
+    value: Option<String>,
+}
+
+/// The `args` with the data segments filled from what the host read. The values are in this call only; nothing records it.
+pub fn resolve_credential_segments(op: &str, args_json: &str, principal: Option<&str>, held_json: &str) -> Result<String, String> {
+    use orbital_core::runtime::os::{resolve_credential_segments, OsError, OsOp};
+    let op = OsOp::from_name(op).ok_or_else(|| format!("resolveCredentialSegments: {op} is no os/ operation"))?;
+    let args: Vec<Value> = orbital_core::json_value::from_json_str(args_json).map_err(|e| format!("resolveCredentialSegments: {e}"))?;
+    let held: Vec<HeldCredential> = orbital_core::json_value::from_json_str(held_json).map_err(|_| "resolveCredentialSegments: unreadable credentials".to_string())?;
+    let source = |name: &str, owner: Option<&str>| {
+        held.iter()
+            .find(|one| one.name == name && one.owner.as_deref() == owner)
+            .map(|one| one.value.clone())
+            .ok_or_else(|| "not read by the host".to_string())
+    };
+    #[derive(Serialize)]
+    #[serde(rename_all = "lowercase")]
+    enum Answer {
+        Ok(Vec<Value>),
+        Error(OsError),
+    }
+    to_json(&match resolve_credential_segments(op, &args, principal, Some(&source)) {
+        Ok(resolved) => Answer::Ok(resolved),
+        Err(error) => Answer::Error(error),
+    })
 }
 
 pub fn os_stream_ops() -> Result<String, String> {

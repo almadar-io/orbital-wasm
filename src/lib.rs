@@ -941,6 +941,11 @@ impl Server {
         self.api.get_state(trait_name, entity_id.as_deref())
     }
 
+    #[wasm_bindgen(js_name = routeRequests)]
+    pub fn route_requests(&self, route_path: &str) -> Result<String, JsError> {
+        self.api.route_requests(route_path).map_err(js)
+    }
+
     #[wasm_bindgen(js_name = bootRequests)]
     pub fn boot_requests(&self, side: &str) -> Result<String, JsError> {
         self.api.boot_requests(side).map_err(js)
@@ -1349,6 +1354,16 @@ pub fn os_deferring_ops() -> Result<String, JsError> {
 #[wasm_bindgen(js_name = osStreamOps)]
 pub fn os_stream_ops() -> Result<String, JsError> {
     api::os_stream_ops().map_err(js)
+}
+
+#[wasm_bindgen(js_name = credentialReads)]
+pub fn credential_reads(op: &str, args_json: &str, principal: Option<String>) -> Result<String, JsError> {
+    api::credential_reads(op, args_json, principal.as_deref()).map_err(js)
+}
+
+#[wasm_bindgen(js_name = resolveCredentialSegments)]
+pub fn resolve_credential_segments(op: &str, args_json: &str, principal: Option<String>, held_json: &str) -> Result<String, JsError> {
+    api::resolve_credential_segments(op, args_json, principal.as_deref(), held_json).map_err(js)
 }
 
 #[wasm_bindgen(js_name = isPublicAddress)]
