@@ -691,7 +691,7 @@ fn flight_id(flight: f64) -> Result<u64, JsError> {
 impl Server {
     #[wasm_bindgen(constructor)]
     pub fn new(resolved_schema_json: &str, halves: &str) -> Result<Server, JsError> {
-        // A browser reads files only asynchronously: it loads each lazy one with `loadLazyFile`.
+        // A browser reads files only asynchronously: it loads the lazy ones with `loadLazyFiles`.
         ServerApi::with_halves_lazy(resolved_schema_json, halves, Some(std::sync::Arc::new(orbital_core::runtime::HostReadLazy)))
             .map(|api| Server::of(api, None))
             .map_err(js)
@@ -712,10 +712,10 @@ impl Server {
             .map_err(js)
     }
 
-    /// Load the lazy `file` the host read into this server, so the requests for its traits run here (EXEC-LOAD-2).
-    #[wasm_bindgen(js_name = loadLazyFile)]
-    pub fn load_lazy_file(&self, file: &str, resolved_schema_json: &str) -> Result<(), JsError> {
-        self.api.load_lazy_file(file, resolved_schema_json).map_err(js)
+    /// Load the lazy `files` the host read into this server together, their programs in the same order (EXEC-LOAD-2).
+    #[wasm_bindgen(js_name = loadLazyFiles)]
+    pub fn load_lazy_files(&self, files: Vec<String>, resolved_schema_jsons: Vec<String>) -> Result<(), JsError> {
+        self.api.load_lazy_files(&files, &resolved_schema_jsons).map_err(js)
     }
 
     /// Install the GPU answerer: from now on the server holds every `gpu/` ask, and the host answers it by ticket

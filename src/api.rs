@@ -768,9 +768,24 @@ impl ServerApi {
         Ok(Self { embedded: EmbeddedServer::with_clock(schema, clock, orbital_core::runtime::config::HostScheduler::CallingThread)?, last_error: Mutex::new(String::new()) })
     }
 
-    /// Load the lazy `file` the host read into this server, so the requests for its traits run here (EXEC-LOAD-2).
-    pub fn load_lazy_file(&self, file: &str, resolved_schema_json: &str) -> Result<(), String> {
-        self.record(parse_program(resolved_schema_json, "lazy schema").and_then(|schema| self.embedded.load_lazy_file(file, schema)))
+    /// Load the lazy `files` the host read into this server together, `resolved_schema_jsons` their programs in the same
+    /// order, so the requests for their traits run here (EXEC-LOAD-2). One that cannot be loaded fails alone.
+    pub fn load_lazy_files(&self, files: &[String], resolved_schema_jsons: &[String]) -> Result<(), String> {
+        if files.len() != resolved_schema_jsons.len() {
+            return self.record(Err(format!("{} lazy files came with {} programs", files.len(), resolved_schema_jsons.len())));
+        }
+        let mut refused = Vec::new();
+        let mut programs = Vec::new();
+        for (file, json) in files.iter().zip(resolved_schema_jsons) {
+            match parse_program(json, "lazy schema") {
+                Ok(schema) => programs.push((file.clone(), schema)),
+                Err(e) => refused.push(format!("{file}: {e}")),
+            }
+        }
+        if let Err(e) = self.embedded.load_lazy_files(programs) {
+            refused.push(e);
+        }
+        self.record(if refused.is_empty() { Ok(()) } else { Err(refused.join("; ")) })
     }
 
     /// Follow a free-running schedule that records every mailbox turn; [`Self::recorded_schedule`] reads it. Native
