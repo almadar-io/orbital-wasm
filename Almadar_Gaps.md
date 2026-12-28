@@ -13,7 +13,13 @@ Every open gap this repo owns lives here. This file is the source of truth; the 
   Evidence: observed.
   Validate-preventable: no.
 
-Next code: `G-ORBITAL-WASM-014`
+Next code: `G-ORBITAL-WASM-015`
+
+- **G-ORBITAL-WASM-014** [mechanical] — A failed lazy load can drop the reasons of the other refused parts. Owner: orbital-wasm (`src/api.rs` `load_lazy_files`, about line 783) with orbital-core `kernel/lazy.rs` `load_orbitals_from`. By reading, 2026-12-28: when `embedded.load_lazy_files` answers `Err` after publishing, the parse failures already pushed to `refused` and the "no page names this file" entries are not in the thrown error; the page still fails, with a reason missing from the log. Prevention rung: (3) a wasm test with one unreadable part and one post-publish failure in one call.
+  Pillar: none. Severity: low.
+  Root cause: one-off.
+  Evidence: finding.
+  Validate-preventable: no.
 
 - **G-ORBITAL-WASM-013** [architectural] — One canvas stutters while another reads GPU results back. Owner: orbital-wasm (`src/lib.rs` 125-166); the kernel should state GPU order. Reproduction: audit CK7, not re-read; inferred. Prevention rung: none in validate.
   Pillar: 2. Severity: medium.

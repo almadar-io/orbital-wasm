@@ -769,8 +769,9 @@ impl ServerApi {
     }
 
     /// Load the lazy `files` the host read into this server together, `resolved_schema_jsons` their programs in the same
-    /// order, so the requests for their traits run here (EXEC-LOAD-2). One that cannot be loaded fails alone.
-    pub fn load_lazy_files(&self, files: &[String], resolved_schema_jsons: &[String]) -> Result<(), String> {
+    /// order, so the requests for their traits run here (EXEC-LOAD-2). One that cannot be loaded fails alone: the answer is
+    /// the files not taken, a `RefusedLazyFile[]`.
+    pub fn load_lazy_files(&self, files: &[String], resolved_schema_jsons: &[String]) -> Result<String, String> {
         if files.len() != resolved_schema_jsons.len() {
             return self.record(Err(format!("{} lazy files came with {} programs", files.len(), resolved_schema_jsons.len())));
         }
@@ -779,13 +780,13 @@ impl ServerApi {
         for (file, json) in files.iter().zip(resolved_schema_jsons) {
             match parse_program(json, "lazy schema") {
                 Ok(schema) => programs.push((file.clone(), schema)),
-                Err(e) => refused.push(format!("{file}: {e}")),
+                Err(e) => refused.push(orbital_core::embed::wire::RefusedLazyFile { file: file.clone(), reason: e.to_string() }),
             }
         }
-        if let Err(e) = self.embedded.load_lazy_files(programs) {
-            refused.push(e);
-        }
-        self.record(if refused.is_empty() { Ok(()) } else { Err(refused.join("; ")) })
+        self.record(self.embedded.load_lazy_files(programs).and_then(|left| {
+            refused.extend(left);
+            to_json(&refused)
+        }))
     }
 
     /// Follow a free-running schedule that records every mailbox turn; [`Self::recorded_schedule`] reads it. Native

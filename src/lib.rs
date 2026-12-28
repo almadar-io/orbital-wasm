@@ -712,9 +712,10 @@ impl Server {
             .map_err(js)
     }
 
-    /// Load the lazy `files` the host read into this server together, their programs in the same order (EXEC-LOAD-2).
+    /// Load the lazy `files` the host read into this server together, their programs in the same order (EXEC-LOAD-2);
+    /// answers the files not taken, a `RefusedLazyFile[]`.
     #[wasm_bindgen(js_name = loadLazyFiles)]
-    pub fn load_lazy_files(&self, files: Vec<String>, resolved_schema_jsons: Vec<String>) -> Result<(), JsError> {
+    pub fn load_lazy_files(&self, files: Vec<String>, resolved_schema_jsons: Vec<String>) -> Result<String, JsError> {
         self.api.load_lazy_files(&files, &resolved_schema_jsons).map_err(js)
     }
 
