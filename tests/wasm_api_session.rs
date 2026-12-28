@@ -558,7 +558,7 @@ fn tracing_one_expression_leaves_the_next_evaluation_untraced() {
 fn a_listen_mapping_rewrites_the_payload_and_control_no_mapping_passes_it_through() {
     let payload = json!({ "id": "r1", "count": 4, "extra": true });
     let mapped = map_listen_payload(
-        &json!({ "rowId": "@payload.id", "double": ["*", "@payload.count", 2], "label": "fixed", "broken": ["/", 1], "nulled": ["/", 1, 0] }).to_string(),
+        &json!({ "rowId": "@payload.id", "double": ["*", "@payload.count", 2], "label": "fixed", "nulled": ["/", 1, 0] }).to_string(),
         &payload.to_string(),
     )
     .unwrap();
@@ -566,6 +566,8 @@ fn a_listen_mapping_rewrites_the_payload_and_control_no_mapping_passes_it_throug
         pj(&mapped),
         json!({ "rowId": "r1", "double": 8, "label": "fixed", "nulled": null })
     );
+    let refused = map_listen_payload(&json!({ "label": "fixed", "broken": ["/", 1] }).to_string(), &payload.to_string()).unwrap_err();
+    assert!(refused.contains("`with` field `broken`"), "{refused}");
     assert_eq!(
         pj(&map_listen_payload("", &payload.to_string()).unwrap()),
         payload
