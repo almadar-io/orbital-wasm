@@ -521,15 +521,8 @@ impl KernelApi {
     /// reads, for a measured dispatch the view a cost stream reads, and the dispatch's replay steps for a steps stream.
     pub fn take_trace_views(&self) -> Result<String, String> {
         let mut text = self.trace.take_views_text().map_err(|e| format!("trace items: {e}"))?;
-        let taken = orbital_canvas::pass_times::take();
-        if let Some(notice) = taken.notice {
-            tracing::warn!("{notice}");
-        }
-        if taken.dropped > 0 {
-            tracing::warn!(dropped = taken.dropped, "graphics times nobody took in time were dropped");
-        }
-        for times in &taken.times {
-            let item = to_json(&serde_json::json!({ "graphics": { "type": "trace", "graphics": times } })).map_err(|e| format!("trace items: {e}"))?;
+        for times in orbital_canvas::pass_times::take_items() {
+            let item = to_json(&serde_json::json!({ "graphics": times })).map_err(|e| format!("trace items: {e}"))?;
             text.pop();
             if text.len() > 1 {
                 text.push(',');
