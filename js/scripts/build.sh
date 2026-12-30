@@ -8,9 +8,10 @@ set -eu
 command -v wasm-opt >/dev/null 2>&1 || { echo "wasm-opt (binaryen) not found; install it with 'brew install binaryen'" >&2; exit 1; }
 cd "$(dirname "$0")/.."
 CARGO="${CARGO:-cargo}"
+BESIDE=""
 
-# The two variants have different features, so cargo compiles each; both write the same target path, so the cargo
-# builds run one after the other and each result is copied out. wasm-bindgen and wasm-opt then run side by side.
+# The two variants have different features, so cargo compiles each. `both` builds them side by side, the client in a
+# target folder of its own (one folder would make cargo run them one after the other).
 compile() {
   variant="$1"
   if [ "$variant" = client ]; then
@@ -27,15 +28,15 @@ compile() {
   # clone of this repo is its own root, so the same settings are passed to the release profile.
   if [ -f ../../../Cargo.toml ] && grep -q '"crates/orbital-wasm"' ../../../Cargo.toml; then
     ROOT="$(cd ../../.. && pwd)"
-    TARGET="${CARGO_TARGET_DIR:-$ROOT/target}"
+    TARGET="${CARGO_TARGET_DIR:-$ROOT/target}$BESIDE"
     PROFILE=wasm-release
-    $CARGO build --manifest-path "$ROOT/Cargo.toml" -p orbital-wasm $FEATURES --target wasm32-unknown-unknown --profile "$PROFILE"
+    CARGO_TARGET_DIR="$TARGET" $CARGO build --manifest-path "$ROOT/Cargo.toml" -p orbital-wasm $FEATURES --target wasm32-unknown-unknown --profile "$PROFILE"
   else
     ROOT="$(cd .. && pwd)"
-    TARGET="${CARGO_TARGET_DIR:-$ROOT/target}"
+    TARGET="${CARGO_TARGET_DIR:-$ROOT/target}$BESIDE"
     PROFILE=release
     CARGO_PROFILE_RELEASE_OPT_LEVEL=3 CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
-      CARGO_PROFILE_RELEASE_STRIP=debuginfo \
+      CARGO_PROFILE_RELEASE_STRIP=debuginfo CARGO_TARGET_DIR="$TARGET" \
       $CARGO build --manifest-path "$ROOT/Cargo.toml" $FEATURES --target wasm32-unknown-unknown --release
   fi
   mkdir -p "$TARGET/wasm-link/$OUT"
@@ -69,11 +70,9 @@ case "${1:-both}" in
   full) compile full; bindgen full ;;
   client) compile client; bindgen client ;;
   both)
-    compile full
-    compile client
-    bindgen full &
+    (compile full; bindgen full) &
     full_job=$!
-    bindgen client &
+    (BESIDE=/wasm-client; compile client; bindgen client) &
     client_job=$!
     failed=0
     wait "$full_job" || failed=1
