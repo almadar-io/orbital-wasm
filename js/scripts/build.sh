@@ -5,6 +5,7 @@
 # A second argument `profiling` keeps the function names (orb profile reads kernel frames by name) and writes to
 # pkg-profiling / pkg-client-profiling; it is never shipped.
 set -eu
+command -v wasm-opt >/dev/null 2>&1 || { echo "wasm-opt (binaryen) not found; install it with 'brew install binaryen'" >&2; exit 1; }
 cd "$(dirname "$0")/.."
 CARGO="${CARGO:-cargo}"
 
@@ -55,11 +56,7 @@ bindgen() {
   wasm-bindgen "$TARGET/wasm-link/$OUT/orbital_wasm.wasm" \
     --target web --out-dir "$OUT" --out-name orbital_wasm $NAMES --remove-producers-section
   node scripts/instance-factory.mjs "$OUT"
-  if command -v wasm-opt >/dev/null 2>&1; then
-    wasm-opt -O3 $OPT_NAMES --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-multivalue --enable-reference-types "$OUT/orbital_wasm_bg.wasm" -o "$OUT/orbital_wasm_bg.wasm"
-  else
-    echo "wasm-opt (binaryen) not found: skipping the -O3 pass; install it with 'brew install binaryen'" >&2
-  fi
+  wasm-opt -O3 $OPT_NAMES --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-multivalue --enable-reference-types "$OUT/orbital_wasm_bg.wasm" -o "$OUT/orbital_wasm_bg.wasm"
 }
 
 case "${2:-}" in
