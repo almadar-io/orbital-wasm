@@ -8,7 +8,9 @@ set -eu
 cd "$(dirname "$0")/.."
 CARGO="${CARGO:-cargo}"
 
-build() {
+# The two variants have different features, so cargo compiles each; both write the same target path, so the cargo
+# builds run one after the other and each result is copied out. wasm-bindgen and wasm-opt then run side by side.
+compile() {
   variant="$1"
   if [ "$variant" = client ]; then
     OUT=pkg-client
@@ -19,11 +21,6 @@ build() {
   fi
   if [ "$PROFILING" = 1 ]; then
     OUT="$OUT-profiling"
-    NAMES=""
-    OPT_NAMES="-g"
-  else
-    NAMES="--remove-name-section"
-    OPT_NAMES=""
   fi
   # Inside the orbital-rust workspace the kernel builds with its wasm-release profile; a standalone
   # clone of this repo is its own root, so the same settings are passed to the release profile.
@@ -40,7 +37,22 @@ build() {
       CARGO_PROFILE_RELEASE_STRIP=debuginfo \
       $CARGO build --manifest-path "$ROOT/Cargo.toml" $FEATURES --target wasm32-unknown-unknown --release
   fi
-  wasm-bindgen "$TARGET/wasm32-unknown-unknown/$PROFILE/orbital_wasm.wasm" \
+  mkdir -p "$TARGET/wasm-link/$OUT"
+  cp "$TARGET/wasm32-unknown-unknown/$PROFILE/orbital_wasm.wasm" "$TARGET/wasm-link/$OUT/orbital_wasm.wasm"
+}
+
+# Takes the variant's compiled module through wasm-bindgen and wasm-opt into its package folder.
+bindgen() {
+  if [ "$1" = client ]; then OUT=pkg-client; else OUT=pkg; fi
+  if [ "$PROFILING" = 1 ]; then
+    OUT="$OUT-profiling"
+    NAMES=""
+    OPT_NAMES="-g"
+  else
+    NAMES="--remove-name-section"
+    OPT_NAMES=""
+  fi
+  wasm-bindgen "$TARGET/wasm-link/$OUT/orbital_wasm.wasm" \
     --target web --out-dir "$OUT" --out-name orbital_wasm $NAMES --remove-producers-section
   node scripts/instance-factory.mjs "$OUT"
   if command -v wasm-opt >/dev/null 2>&1; then
@@ -57,8 +69,19 @@ case "${2:-}" in
 esac
 
 case "${1:-both}" in
-  full) build full ;;
-  client) build client ;;
-  both) build full; build client ;;
+  full) compile full; bindgen full ;;
+  client) compile client; bindgen client ;;
+  both)
+    compile full
+    compile client
+    bindgen full &
+    full_job=$!
+    bindgen client &
+    client_job=$!
+    failed=0
+    wait "$full_job" || failed=1
+    wait "$client_job" || failed=1
+    [ "$failed" = 0 ]
+    ;;
   *) echo "usage: build.sh [full|client|both] [profiling]" >&2; exit 2 ;;
 esac
