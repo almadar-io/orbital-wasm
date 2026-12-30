@@ -16,7 +16,7 @@ installLanguage(languageBundle());
 
 function run(script) {
   const schema = readFileSync(join(embed, 'resolved', `${script.schema}.json`), 'utf8');
-  const kernel = new Kernel(utf8.encode(schema), script.clientId, 'whole');
+  const kernel = new Kernel(utf8.encode(schema), script.clientId, 'split');
   let lastError = '';
   const attempt = (call) => {
     try {

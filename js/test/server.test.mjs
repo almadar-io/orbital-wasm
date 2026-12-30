@@ -45,7 +45,8 @@ test('a dispatch runs to its response through the host answers', async () => {
   const response = await drive(server, 'Main', { event: 'SAVE', targetTrait: 'Draft' }, rows);
   assert.equal(response.states.Draft, 'saved');
   assert.deepEqual(rows, [{ id: 'd1', title: 'draft' }]);
-  assert.equal(server.getState('Draft'), 'saved');
+  // A request naming no client runs in its own throwaway session (EXEC-DIST-9): the program's own instance is untouched.
+  assert.equal(server.getState('Draft'), 'editing');
   assert.equal(server.inFlight(), 0);
 });
 
